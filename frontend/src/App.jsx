@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Heart, Mic, Search, ShoppingBag, UserRound, X } from "lucide-react";
-import { createPaymentOrder, getProducts, loginUser, signupUser } from "./services/api";
+import { createPaymentOrder, getProducts, loginUser, saveDeliveryAddress, signupUser } from "./services/api";
 import "./App.css";
 import "./storefront.css";
 
@@ -13,16 +13,51 @@ const categories = [
   { label: "Home Decor", value: "Home Decor" },
 ];
 
+const addressFields = ["name", "phone", "street", "city", "state", "pincode"];
+
+function getAddressForUser(user) {
+  const savedAddress = user?.deliveryAddress || {};
+  return {
+    name: savedAddress.name || user?.name || "",
+    phone: savedAddress.phone || user?.mobile || "",
+    street: savedAddress.street || user?.address || "",
+    city: savedAddress.city || "",
+    state: savedAddress.state || "",
+    pincode: savedAddress.pincode || "",
+  };
+}
+
+function hasCompleteAddress(address) {
+  return Boolean(address && addressFields.every(
+    (field) => typeof address[field] === "string" && address[field].trim()
+  ));
+}
+
+function readStoredValue(key, fallbackValue) {
+  try {
+    if (typeof window === "undefined") {
+      return fallbackValue;
+    }
+
+    const storedValue = window.localStorage.getItem(key);
+    return storedValue === null ? fallbackValue : JSON.parse(storedValue);
+  } catch {
+    return fallbackValue;
+  }
+}
+
+function writeStoredValue(key, value) {
+  try {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem(key, JSON.stringify(value));
+    }
+  } catch {
+    // Ignore unavailable storage writes.
+  }
+}
+
 function getDiscountedTotal(subtotal) {
-  if (subtotal <= 4000) return 0;
-
-  let percent = 5;
-  const extra = subtotal - 4000;
-  const extraBlocks = Math.floor(extra / 1000);
-  percent += extraBlocks * 5;
-  percent = Math.min(percent, 20);
-
-  return (subtotal * percent) / 100;
+  return subtotal >= 6000 ? (subtotal * 10) / 100 : 0;
 }
 
 function App() {
@@ -34,21 +69,19 @@ function App() {
   const [recentSearches, setRecentSearches] = useState(["kurti", "shirt", "saree"]);
   const [cart, setCart] = useState([]);
   const [activePanel, setActivePanel] = useState("");
-  const [wishlist, setWishlist] = useState(() => JSON.parse(localStorage.getItem("shopWishlist") || "[]"));
-  const [currentUser, setCurrentUser] = useState(() => JSON.parse(localStorage.getItem("shopUser") || "null"));
+  const [wishlist, setWishlist] = useState(() => readStoredValue("shopWishlist", []));
+  const [currentUser, setCurrentUser] = useState(() => readStoredValue("shopUser", null));
   const [isListening, setIsListening] = useState(false);
   const [isCheckout, setIsCheckout] = useState(false);
-  const [address, setAddress] = useState({
-    name: "",
-    phone: "",
-    street: "",
-    city: "",
-    state: "",
-    pincode: "",
-  });
+  const [address, setAddress] = useState(() => getAddressForUser(currentUser));
+  const [isEditingAddress, setIsEditingAddress] = useState(() => !hasCompleteAddress(currentUser?.deliveryAddress));
+  const [isSavingAddress, setIsSavingAddress] = useState(false);
   const [paymentDone, setPaymentDone] = useState(false);
   const [showRazorpay, setShowRazorpay] = useState(false);
   const [products, setProducts] = useState([]);
+  const [selectedProduct, setSelectedProduct] = useState(null);
+  const [selectedSize, setSelectedSize] = useState("");
+  const [sizeError, setSizeError] = useState("");
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [authError, setAuthError] = useState("");
   const [checkoutError, setCheckoutError] = useState("");
@@ -104,7 +137,12 @@ function App() {
       setSearchError("Could not hear that. Please try again.");
     };
     recognition.onresult = (event) => {
-      const transcript = event.results[0][0].transcript;
+      const transcript = event.results?.[0]?.[0]?.transcript?.trim();
+      if (!transcript) {
+        setSearchError("Could not hear that. Please try again.");
+        return;
+      }
+
       setSearchTerm(transcript);
       submitSearch(transcript);
       setSearchError("");
@@ -119,9 +157,21 @@ function App() {
       const updated = current.some((item) => item.id === product.id)
         ? current.filter((item) => item.id !== product.id)
         : [...current, product];
-      localStorage.setItem("shopWishlist", JSON.stringify(updated));
+      writeStoredValue("shopWishlist", updated);
       return updated;
     });
+  };
+
+  const openProductDetails = (product) => {
+    setSelectedProduct(product);
+    setSelectedSize(product.sizes?.length === 1 ? product.sizes[0] : "");
+    setSizeError("");
+  };
+
+  const closeProductDetails = () => {
+    setSelectedProduct(null);
+    setSelectedSize("");
+    setSizeError("");
   };
 
   const openCategory = (category) => {
@@ -132,32 +182,61 @@ function App() {
     requestAnimationFrame(() => productListRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
   };
 
-  const addToCart = (product) => {
+  const addToCart = (product, size) => {
+    const selectedSize = size || (product.sizes?.length === 1 ? product.sizes[0] : "");
+
     setCart((prevCart) => {
-      const existing = prevCart.find((item) => item.id === product.id);
+      const existing = prevCart.find((item) => item.id === product.id && (item.size || "") === selectedSize);
 
       if (existing) {
         return prevCart.map((item) =>
-          item.id === product.id
+          item.id === product.id && (item.size || "") === selectedSize
             ? { ...item, quantity: item.quantity + 1 }
             : item
         );
       }
 
-      return [...prevCart, { ...product, quantity: 1 }];
+      return [...prevCart, { ...product, ...(selectedSize ? { size: selectedSize } : {}), quantity: 1 }];
     });
+    closeProductDetails();
   };
 
-  const updateQuantity = (id, change) => {
+  const updateQuantity = (id, size, change) => {
     setCart((prevCart) =>
       prevCart
         .map((item) =>
-          item.id === id
+          item.id === id && item.size === size
             ? { ...item, quantity: Math.max(0, item.quantity + change) }
             : item
         )
         .filter((item) => item.quantity > 0)
     );
+  };
+
+  const updateCartItemSize = (id, currentSize, nextSize) => {
+    setCart((prevCart) => {
+      const currentIndex = prevCart.findIndex(
+        (item) => item.id === id && (item.size || "") === currentSize
+      );
+      if (currentIndex === -1) return prevCart;
+
+      const currentItem = prevCart[currentIndex];
+      const matchingIndex = prevCart.findIndex(
+        (item, index) => index !== currentIndex && item.id === id && (item.size || "") === nextSize
+      );
+      if (matchingIndex === -1) {
+        return prevCart.map((item, index) =>
+          index === currentIndex ? { ...item, size: nextSize } : item
+        );
+      }
+
+      return prevCart.flatMap((item, index) => {
+        if (index === currentIndex) return [];
+        return index === matchingIndex
+          ? [{ ...item, quantity: item.quantity + currentItem.quantity }]
+          : [item];
+      });
+    });
   };
 
   const subtotal = cart.reduce(
@@ -185,18 +264,23 @@ function App() {
         payload.address = formData.get("address");
       }
 
+      let authenticatedUser;
       if (isLogin) {
         const result = await loginUser(payload);
-        localStorage.setItem("shopUser", JSON.stringify(result.user));
-        localStorage.setItem("shopToken", result.token);
+        writeStoredValue("shopUser", result.user);
+        writeStoredValue("shopToken", result.token);
         setCurrentUser(result.user);
+        authenticatedUser = result.user;
       } else {
         const result = await signupUser(payload);
-        localStorage.setItem("shopUser", JSON.stringify(result.user));
-        localStorage.setItem("shopToken", result.token);
+        writeStoredValue("shopUser", result.user);
+        writeStoredValue("shopToken", result.token);
         setCurrentUser(result.user);
+        authenticatedUser = result.user;
       }
 
+      setAddress(getAddressForUser(authenticatedUser));
+      setIsEditingAddress(!hasCompleteAddress(authenticatedUser.deliveryAddress));
       setShowAuth(false);
       setActivePanel("account");
     } catch (error) {
@@ -205,17 +289,89 @@ function App() {
   };
 
   const handleCheckout = () => {
+    setCheckoutError("");
     setIsCheckout(true);
     setActivePanel("cart");
   };
 
-  const handleBuyNow = (product) => {
-    setCart([{ ...product, quantity: 1 }]);
+  const handleSaveAddress = async () => {
+    if (!hasCompleteAddress(address)) {
+      setCheckoutError("Please complete your delivery details first.");
+      return;
+    }
+
+    setCheckoutError("");
+    if (!currentUser) {
+      setIsEditingAddress(false);
+      return;
+    }
+
+    const token = readStoredValue("shopToken", "");
+    if (typeof token !== "string" || !token) {
+      setCheckoutError("Your sign-in session has expired. Please sign in again to save your address.");
+      return;
+    }
+
+    setIsSavingAddress(true);
+    try {
+      const deliveryAddress = await saveDeliveryAddress(address, token);
+      const updatedUser = { ...currentUser, deliveryAddress };
+      writeStoredValue("shopUser", updatedUser);
+      setCurrentUser(updatedUser);
+      setAddress(getAddressForUser(updatedUser));
+      setIsEditingAddress(false);
+    } catch (error) {
+      setCheckoutError(error.message);
+    } finally {
+      setIsSavingAddress(false);
+    }
+  };
+
+  const cancelAddressEdit = () => {
+    setAddress(getAddressForUser(currentUser));
+    setCheckoutError("");
+    setIsEditingAddress(false);
+  };
+
+  const handleBuyNow = (product, size) => {
+    const selectedSize = size || (product.sizes?.length === 1 ? product.sizes[0] : "");
+
+    setCart([{ ...product, ...(selectedSize ? { size: selectedSize } : {}), quantity: 1 }]);
     setIsCheckout(true);
     setActivePanel("cart");
+    closeProductDetails();
+  };
+
+  const handleSelectedProductAction = (action) => {
+    if (selectedProduct.sizes?.length && !selectedSize) {
+      setSizeError("Please select a size first.");
+      return;
+    }
+
+    if (action === "buy") {
+      handleBuyNow(selectedProduct, selectedSize);
+      return;
+    }
+
+    addToCart(selectedProduct, selectedSize);
   };
 
   const handlePayment = async () => {
+    if (cart.length === 0) {
+      setCheckoutError("Your cart is empty. Add a product before checkout.");
+      return;
+    }
+
+    if (cart.some((item) => item.sizes?.length && !item.size)) {
+      setCheckoutError("Please select a size for each clothing item before payment.");
+      return;
+    }
+
+    if (isEditingAddress) {
+      setCheckoutError("Please save your delivery address before payment.");
+      return;
+    }
+
     if (Object.values(address).some((value) => !value.trim())) {
       setCheckoutError("Please complete your delivery details first.");
       return;
@@ -233,9 +389,70 @@ function App() {
   const confirmPayment = () => {
     setShowRazorpay(false);
     setPaymentDone(true);
+    setCart([]);
+    setIsCheckout(false);
   };
 
   const cartCount = cart.reduce((total, item) => total + item.quantity, 0);
+
+  const renderCartSizeSelector = (item) => item.sizes?.length > 0 && (
+    <label className="cart-size-selector">
+      <span>Size</span>
+      <select
+        aria-label={`Size for ${item.name}`}
+        value={item.size || ""}
+        onChange={(event) => updateCartItemSize(item.id, item.size || "", event.target.value)}
+      >
+        <option value="">Choose size</option>
+        {item.sizes.map((size) => <option key={size} value={size}>{size}</option>)}
+      </select>
+    </label>
+  );
+
+  const renderDeliveryAddress = () => (
+    <section className="delivery-address-section">
+      <h3>Delivery address</h3>
+      {isEditingAddress ? (
+        <>
+          <div className="address-form">
+            <input type="text" placeholder="Full name" value={address.name} onChange={(event) => setAddress({ ...address, name: event.target.value })} />
+            <input type="tel" placeholder="Phone number" value={address.phone} onChange={(event) => setAddress({ ...address, phone: event.target.value })} />
+            <input type="text" placeholder="Street address" value={address.street} onChange={(event) => setAddress({ ...address, street: event.target.value })} />
+            <div className="two-col">
+              <input type="text" placeholder="City" value={address.city} onChange={(event) => setAddress({ ...address, city: event.target.value })} />
+              <input type="text" placeholder="State" value={address.state} onChange={(event) => setAddress({ ...address, state: event.target.value })} />
+            </div>
+            <input type="text" inputMode="numeric" placeholder="Pincode" value={address.pincode} onChange={(event) => setAddress({ ...address, pincode: event.target.value })} />
+          </div>
+          <div className="address-actions">
+            <button className="checkout-btn" onClick={handleSaveAddress} disabled={isSavingAddress}>
+              {isSavingAddress ? "Saving address..." : currentUser ? "Save address" : "Use this address"}
+            </button>
+            {hasCompleteAddress(currentUser?.deliveryAddress) && (
+              <button className="secondary-action" onClick={cancelAddressEdit} disabled={isSavingAddress}>Cancel</button>
+            )}
+          </div>
+        </>
+      ) : (
+        <div className="saved-address">
+          <div>
+            <strong>{address.name}</strong>
+            <span>{address.phone}</span>
+            <p>{[address.street, address.city, address.state, address.pincode].filter(Boolean).join(", ")}</p>
+          </div>
+          <button
+            className="secondary-action"
+            onClick={() => {
+              setCheckoutError("");
+              setIsEditingAddress(true);
+            }}
+          >
+            Change address
+          </button>
+        </div>
+      )}
+    </section>
+  );
 
   const productCard = (product) => (
     <article key={product.id} className="product-card">
@@ -247,13 +464,22 @@ function App() {
       >
         <Heart size={18} />
       </button>
-      <img src={product.image} alt={product.name} />
+      <button
+        type="button"
+        className="product-image-button"
+        onClick={() => openProductDetails(product)}
+        aria-label={`View details for ${product.name}`}
+      >
+        <img src={product.image} alt="" />
+      </button>
       <span className="product-category">{product.category === "Home" ? "Home Decor" : product.category}</span>
       <h3>{product.name}</h3>
       <div className="price-row">
         <span className="new-price">₹{product.price}</span>
-        <span className="old-price">₹{product.oldPrice}</span>
+        {product.oldPrice && <span className="old-price">₹{product.oldPrice}</span>}
+        {product.discount > 0 && <span className="discount-badge">{product.discount}% OFF</span>}
       </div>
+      <button className="details-btn" onClick={() => openProductDetails(product)}>View details</button>
       <div className="product-actions">
         <button className="add-btn" onClick={() => addToCart(product)}>Add to Cart</button>
         <button className="buy-btn" onClick={() => handleBuyNow(product)}>Buy Now</button>
@@ -271,8 +497,8 @@ function App() {
 
       <header className="header">
         <button className="logo-box" onClick={() => openCategory("All")} aria-label="Go to home">
-          <span className="brand-mark">S</span>
-          <span>SAJILO</span>
+          <img className="brand-logo-image" src="/desire-logo.png" alt="" />
+          <span>DESIRE</span>
         </button>
 
         <form className="search-box" onSubmit={(event) => { event.preventDefault(); handleSearch(); }}>
@@ -320,9 +546,9 @@ function App() {
       <main className="main-content">
         <section className="hero">
           <div className="hero-text">
-            <span className="hero-eyebrow">A LITTLE JOY, EVERY DAY</span>
-            <h1>Good finds. <em>Good feeling.</em></h1>
-            <p>Thoughtful picks for your wardrobe, home and everyday rituals.</p>
+            <span className="hero-eyebrow">MADE FOR WHAT YOU DESIRE</span>
+            <h1>Wear what you <em>desire.</em></h1>
+            <p>“Find the look you love. Feel like yourself in every moment.”</p>
             <button onClick={() => openCategory("Women")}>Explore new styles <span aria-hidden="true">→</span></button>
           </div>
 
@@ -384,16 +610,17 @@ function App() {
           ) : (
             <>
               {cart.map((item) => (
-                <div key={item.id} className="cart-item">
+                <div key={`${item.id}-${item.size || ""}`} className="cart-item">
                   <div className="cart-item-info">
                     <span>{item.name}</span>
+                    {renderCartSizeSelector(item)}
                     <strong>₹{item.price}</strong>
                   </div>
 
                   <div className="qty-box">
-                    <button onClick={() => updateQuantity(item.id, -1)}>-</button>
+                    <button onClick={() => updateQuantity(item.id, item.size, -1)}>-</button>
                     <span>{item.quantity}</span>
-                    <button onClick={() => updateQuantity(item.id, 1)}>+</button>
+                    <button onClick={() => updateQuantity(item.id, item.size, 1)}>+</button>
                   </div>
                 </div>
               ))}
@@ -405,7 +632,7 @@ function App() {
                 </div>
 
                 <div className="summary-row">
-                  <span>Discount</span>
+                  <span>{discount > 0 ? "Bag discount (10%)" : "Bag discount"}</span>
                   <strong>-₹{discount.toFixed(0)}</strong>
                 </div>
 
@@ -424,62 +651,10 @@ function App() {
 
         {isCheckout && (
           <section className="checkout-box">
-            <h3>Delivery Details</h3>
+            {renderDeliveryAddress()}
+            {checkoutError && <p className="checkout-error" role="alert">{checkoutError}</p>}
 
-            <div className="address-form">
-              <input
-                type="text"
-                placeholder="Full Name"
-                value={address.name}
-                onChange={(e) =>
-                  setAddress({ ...address, name: e.target.value })
-                }
-              />
-              <input
-                type="tel"
-                placeholder="Phone Number"
-                value={address.phone}
-                onChange={(e) =>
-                  setAddress({ ...address, phone: e.target.value })
-                }
-              />
-              <input
-                type="text"
-                placeholder="Street Address"
-                value={address.street}
-                onChange={(e) =>
-                  setAddress({ ...address, street: e.target.value })
-                }
-              />
-              <div className="two-col">
-                <input
-                  type="text"
-                  placeholder="City"
-                  value={address.city}
-                  onChange={(e) =>
-                    setAddress({ ...address, city: e.target.value })
-                  }
-                />
-                <input
-                  type="text"
-                  placeholder="State"
-                  value={address.state}
-                  onChange={(e) =>
-                    setAddress({ ...address, state: e.target.value })
-                  }
-                />
-              </div>
-              <input
-                type="text"
-                placeholder="Pincode"
-                value={address.pincode}
-                onChange={(e) =>
-                  setAddress({ ...address, pincode: e.target.value })
-                }
-              />
-            </div>
-
-            <div className="payment-box">
+            {!isEditingAddress && <div className="payment-box">
               <h4>Payment</h4>
               <div className="summary-row">
                 <span>Bill Amount</span>
@@ -489,7 +664,7 @@ function App() {
               <button className="pay-btn" onClick={handlePayment}>
                 Pay Now
               </button>
-            </div>
+            </div>}
 
             {paymentDone && (
               <div className="success-box">
@@ -535,7 +710,7 @@ function App() {
           <aside className="side-drawer" onClick={(event) => event.stopPropagation()}>
             <div className="drawer-heading">
               <div>
-                <span className="section-kicker">SAJILO STORE</span>
+                <span className="section-kicker">DESIRE STORE</span>
                 <h2>{activePanel === "cart" ? (isCheckout ? "Checkout" : "Your bag") : activePanel === "wishlist" ? "Wishlist" : "Your account"}</h2>
               </div>
               <button className="icon-button drawer-close" onClick={() => setActivePanel("")} aria-label="Close panel"><X size={20} /></button>
@@ -548,7 +723,18 @@ function App() {
                   <h3>{currentUser.name}</h3>
                   <p>{currentUser.email}</p>
                   {currentUser.mobile && <p>{currentUser.mobile}</p>}
-                  <button className="secondary-action" onClick={() => { localStorage.removeItem("shopUser"); localStorage.removeItem("shopToken"); setCurrentUser(null); setActivePanel(""); }}>Sign out</button>
+                  <button className="secondary-action" onClick={() => {
+                    if (typeof window !== "undefined") {
+                      window.localStorage.removeItem("shopUser");
+                      window.localStorage.removeItem("shopToken");
+                    }
+                    setCurrentUser(null);
+                    setAddress(getAddressForUser(null));
+                    setIsEditingAddress(true);
+                    setIsCheckout(false);
+                    setCheckoutError("");
+                    setActivePanel("");
+                  }}>Sign out</button>
                 </div>
               ) : (
                 <div className="account-content">
@@ -576,15 +762,16 @@ function App() {
               <>
                 {!isCheckout && cart.length === 0 ? <p className="drawer-empty">Your bag is empty. Add a find you love.</p> : null}
                 {!isCheckout && cart.map((item) => (
-                  <div className="drawer-cart-item" key={item.id}>
+                  <div className="drawer-cart-item" key={`${item.id}-${item.size || ""}`}>
                     <img src={item.image} alt={item.name} />
                     <div className="drawer-cart-info">
                       <strong>{item.name}</strong>
                       <span>₹{item.price}</span>
+                      {renderCartSizeSelector(item)}
                       <div className="qty-box">
-                        <button onClick={() => updateQuantity(item.id, -1)} aria-label="Decrease quantity">−</button>
+                        <button onClick={() => updateQuantity(item.id, item.size, -1)} aria-label="Decrease quantity">−</button>
                         <span>{item.quantity}</span>
-                        <button onClick={() => updateQuantity(item.id, 1)} aria-label="Increase quantity">+</button>
+                        <button onClick={() => updateQuantity(item.id, item.size, 1)} aria-label="Increase quantity">+</button>
                       </div>
                     </div>
                   </div>
@@ -593,7 +780,7 @@ function App() {
                 {cart.length > 0 && (
                   <div className="drawer-summary">
                     <div className="summary-row"><span>Subtotal</span><strong>₹{subtotal}</strong></div>
-                    <div className="summary-row"><span>Cart savings</span><strong>-₹{discount.toFixed(0)}</strong></div>
+                    <div className="summary-row"><span>{discount > 0 ? "Bag discount (10%)" : "Bag discount"}</span><strong>-₹{discount.toFixed(0)}</strong></div>
                     <div className="summary-row total"><span>Total</span><strong>₹{finalTotal.toFixed(0)}</strong></div>
                     {!isCheckout && <button className="checkout-btn" onClick={handleCheckout}>Continue to delivery</button>}
                   </div>
@@ -601,27 +788,92 @@ function App() {
 
                 {isCheckout && cart.length > 0 && (
                   <div className="checkout-content">
-                    <div className="address-form">
-                      <input type="text" placeholder="Full name" value={address.name} onChange={(event) => setAddress({ ...address, name: event.target.value })} />
-                      <input type="tel" placeholder="Phone number" value={address.phone} onChange={(event) => setAddress({ ...address, phone: event.target.value })} />
-                      <input type="text" placeholder="Street address" value={address.street} onChange={(event) => setAddress({ ...address, street: event.target.value })} />
-                      <div className="two-col">
-                        <input type="text" placeholder="City" value={address.city} onChange={(event) => setAddress({ ...address, city: event.target.value })} />
-                        <input type="text" placeholder="State" value={address.state} onChange={(event) => setAddress({ ...address, state: event.target.value })} />
-                      </div>
-                      <input type="text" inputMode="numeric" placeholder="Pincode" value={address.pincode} onChange={(event) => setAddress({ ...address, pincode: event.target.value })} />
+                    <div className="checkout-items">
+                      {cart.map((item) => (
+                        <div className="checkout-item" key={`${item.id}-${item.size || ""}`}>
+                          <div><strong>{item.name}</strong><span>₹{item.price}</span></div>
+                          {renderCartSizeSelector(item)}
+                        </div>
+                      ))}
                     </div>
+                    {renderDeliveryAddress()}
                     {checkoutError && <p className="checkout-error" role="alert">{checkoutError}</p>}
-                    <div className="drawer-summary">
+                    {!isEditingAddress && <div className="drawer-summary">
                       <div className="summary-row total"><span>Payable</span><strong>₹{finalTotal.toFixed(0)}</strong></div>
                       <button className="checkout-btn" onClick={handlePayment}>Continue to payment</button>
-                    </div>
+                    </div>}
                   </div>
                 )}
                 {paymentDone && <div className="success-box"><strong>Order placed</strong><p>Payment confirmation will appear here.</p></div>}
               </>
             )}
           </aside>
+        </div>
+      )}
+
+      {selectedProduct && (
+        <div className="product-detail-overlay" onClick={closeProductDetails}>
+          <section
+            className="product-detail-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={`product-detail-title-${selectedProduct.id}`}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <button className="icon-button product-detail-close" onClick={closeProductDetails} aria-label="Close product details">
+              <X size={20} />
+            </button>
+            <img className="product-detail-image" src={selectedProduct.image} alt={selectedProduct.name} />
+            <div className="product-detail-content">
+              <span className="product-detail-type">{selectedProduct.type || selectedProduct.category}</span>
+              <h2 id={`product-detail-title-${selectedProduct.id}`}>{selectedProduct.name}</h2>
+              <p className="product-detail-description">{selectedProduct.description || "Product details are not available yet."}</p>
+              <div className="product-detail-price">
+                <strong>₹{selectedProduct.price}</strong>
+                {selectedProduct.oldPrice && <del>₹{selectedProduct.oldPrice}</del>}
+                {selectedProduct.discount > 0 && <span className="discount-badge">{selectedProduct.discount}% OFF</span>}
+              </div>
+              <dl className="product-detail-specs">
+                <div><dt>Color</dt><dd>{selectedProduct.color || "Not specified"}</dd></div>
+                <div><dt>Fabric</dt><dd>{selectedProduct.fabric || "Not specified"}</dd></div>
+                <div><dt>Style</dt><dd>{selectedProduct.style || "Not specified"}</dd></div>
+                <div><dt>Design / work</dt><dd>{selectedProduct.pattern || "Not specified"}</dd></div>
+                <div><dt>Occasion</dt><dd>{selectedProduct.occasion || "Not specified"}</dd></div>
+              </dl>
+              {selectedProduct.sizes?.length > 0 && (
+                <div className="product-size-selector">
+                  <div className="product-size-heading">
+                    <h3>Select size</h3>
+                    <span>{selectedSize ? `${selectedSize} selected` : "Required"}</span>
+                  </div>
+                  <div className="product-size-options" aria-label="Available sizes">
+                    {selectedProduct.sizes.map((size) => (
+                      <button
+                        key={size}
+                        type="button"
+                        className={`size-option ${selectedSize === size ? "selected" : ""}`}
+                        aria-pressed={selectedSize === size}
+                        onClick={() => { setSelectedSize(size); setSizeError(""); }}
+                      >
+                        {size}
+                      </button>
+                    ))}
+                  </div>
+                  {sizeError && <p className="size-error" role="alert">{sizeError}</p>}
+                </div>
+              )}
+              {selectedProduct.features?.length > 0 && (
+                <div className="product-detail-features">
+                  <h3>Features</h3>
+                  <ul>{selectedProduct.features.map((feature) => <li key={feature}>{feature}</li>)}</ul>
+                </div>
+              )}
+              <div className="product-detail-actions">
+                <button className="add-btn" onClick={() => handleSelectedProductAction("cart")}>Add to Cart</button>
+                <button className="buy-btn" onClick={() => handleSelectedProductAction("buy")}>Buy Now</button>
+              </div>
+            </div>
+          </section>
         </div>
       )}
 

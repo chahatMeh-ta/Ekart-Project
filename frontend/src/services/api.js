@@ -55,6 +55,25 @@ export async function signupUser(payload) {
   return data;
 }
 
+export async function saveDeliveryAddress(address, token) {
+  const response = await fetch(`${API_BASE}/auth/delivery-address`, {
+    method: "PUT",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ address }),
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Failed to save delivery address");
+  }
+
+  return data.deliveryAddress;
+}
+
 export async function createPaymentOrder(amount) {
   const response = await fetch(`${API_BASE}/payments/create-order`, {
     method: "POST",
