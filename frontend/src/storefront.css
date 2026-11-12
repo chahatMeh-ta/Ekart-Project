@@ -175,6 +175,23 @@ body { background: var(--canvas); color: var(--ink); }
 .auth-error { color: var(--coral); font-size: 12px; }
 .razorpay-modal { z-index: 1400; background: rgba(20,32,24,.5); }
 .razorpay-card { border-radius: 6px; }
+.auth-heading { margin: 0 42px 18px 0; color: var(--brand); font-family: Georgia, serif; font-size: 24px; font-weight: 500; }
+.password-input-wrap { position: relative; }
+.password-input-wrap input { padding-right: 44px; }
+.password-toggle { position: absolute; top: 50%; right: 8px; display: grid; width: 32px; height: 32px; place-items: center; transform: translateY(-50%); border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.remember-me { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+.remember-me input { width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: var(--brand); }
+.auth-link { align-self: flex-start; padding: 2px 0; border: 0; background: transparent; color: var(--brand); font-size: 12px; text-decoration: underline; cursor: pointer; }
+.auth-link:disabled { opacity: .6; cursor: wait; }
+.auth-description, .auth-setup-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.auth-notice { color: #26734d; font-size: 12px; line-height: 1.5; }
+.auth-divider { display: flex; align-items: center; gap: 12px; margin: 16px 0; color: var(--muted); font-size: 11px; }
+.auth-divider::before, .auth-divider::after { height: 1px; flex: 1; background: var(--line); content: ""; }
+.google-signin { min-height: 40px; }
+.google-signin-unavailable { width: 100%; min-height: 40px; border: 1px solid var(--line); border-radius: 3px; background: #fff; color: var(--muted); font-size: 13px; }
+.profile-form { margin-top: 20px; }
+.profile-form .secondary-action { margin-top: 0; background: #fff; color: var(--brand); }
+.account-content .checkout-btn { margin-top: 18px; }
 
 @media (min-width: 1400px) {
   .product-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }

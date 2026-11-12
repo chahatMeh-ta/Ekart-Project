@@ -1,6 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { Heart, Mic, Search, ShoppingBag, UserRound, X } from "lucide-react";
-import { createPaymentOrder, getProducts, loginUser, saveDeliveryAddress, signupUser } from "./services/api";
+import { Eye, EyeOff, Heart, Mic, Search, ShoppingBag, UserRound, X } from "lucide-react";
+import {
+  createPaymentOrder,
+  getCurrentUser,
+  getProducts,
+  loginUser,
+  loginWithGoogle,
+  requestPasswordReset,
+  resendAuthCode,
+  resetPassword,
+  saveDeliveryAddress,
+  signupUser,
+  updateProfile,
+  verifyEmail,
+} from "./services/api";
 import "./App.css";
 import "./storefront.css";
 
@@ -39,8 +52,13 @@ function readStoredValue(key, fallbackValue) {
       return fallbackValue;
     }
 
-    const storedValue = window.localStorage.getItem(key);
-    return storedValue === null ? fallbackValue : JSON.parse(storedValue);
+    for (const storage of [window.sessionStorage, window.localStorage]) {
+      const storedValue = storage.getItem(key);
+      if (storedValue !== null) {
+        return JSON.parse(storedValue);
+      }
+    }
+    return fallbackValue;
   } catch {
     return fallbackValue;
   }
@@ -56,6 +74,29 @@ function writeStoredValue(key, value) {
   }
 }
 
+function writeAuthSession(user, token, rememberMe) {
+  if (typeof window === "undefined") return;
+  for (const storage of [window.localStorage, window.sessionStorage]) {
+    storage.removeItem("shopUser");
+    storage.removeItem("shopToken");
+  }
+  const storage = rememberMe ? window.localStorage : window.sessionStorage;
+  storage.setItem("shopUser", JSON.stringify(user));
+  storage.setItem("shopToken", JSON.stringify(token));
+}
+
+function isRememberedSession() {
+  return typeof window !== "undefined" && window.localStorage.getItem("shopToken") !== null;
+}
+
+function clearAuthSession() {
+  if (typeof window === "undefined") return;
+  for (const storage of [window.localStorage, window.sessionStorage]) {
+    storage.removeItem("shopUser");
+    storage.removeItem("shopToken");
+  }
+}
+
 function getDiscountedTotal(subtotal) {
   return subtotal >= 6000 ? (subtotal * 10) / 100 : 0;
 }
@@ -63,6 +104,12 @@ function getDiscountedTotal(subtotal) {
 function App() {
   const [showAuth, setShowAuth] = useState(false);
   const [isLogin, setIsLogin] = useState(true);
+  const [authView, setAuthView] = useState("form");
+  const [pendingAuthEmail, setPendingAuthEmail] = useState("");
+  const [rememberMe, setRememberMe] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [authNotice, setAuthNotice] = useState("");
+  const [isAuthBusy, setIsAuthBusy] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [searchTerm, setSearchTerm] = useState("");
   const [submittedSearch, setSubmittedSearch] = useState("");
@@ -70,7 +117,10 @@ function App() {
   const [cart, setCart] = useState([]);
   const [activePanel, setActivePanel] = useState("");
   const [wishlist, setWishlist] = useState(() => readStoredValue("shopWishlist", []));
-  const [currentUser, setCurrentUser] = useState(() => readStoredValue("shopUser", null));
+  const [currentUser, setCurrentUser] = useState(() => {
+    const token = readStoredValue("shopToken", "");
+    return token ? readStoredValue("shopUser", null) : null;
+  });
   const [isListening, setIsListening] = useState(false);
   const [isCheckout, setIsCheckout] = useState(false);
   const [address, setAddress] = useState(() => getAddressForUser(currentUser));
@@ -84,9 +134,105 @@ function App() {
   const [sizeError, setSizeError] = useState("");
   const [loadingProducts, setLoadingProducts] = useState(true);
   const [authError, setAuthError] = useState("");
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
+  const [profileError, setProfileError] = useState("");
+  const [profileSuccess, setProfileSuccess] = useState("");
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [checkoutError, setCheckoutError] = useState("");
   const [searchError, setSearchError] = useState("");
   const productListRef = useRef(null);
+  const googleButtonRef = useRef(null);
+  const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || "";
+
+  useEffect(() => {
+    if (!currentUser) return undefined;
+
+    const token = readStoredValue("shopToken", "");
+    if (typeof token !== "string" || !token) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    getCurrentUser(token).then(({ user }) => {
+      if (cancelled) return;
+      writeAuthSession(user, token, isRememberedSession());
+      setAddress(getAddressForUser(user));
+      setIsEditingAddress(!hasCompleteAddress(user.deliveryAddress));
+    }).catch((error) => {
+      if (cancelled) return;
+      if (error.status === 401) {
+        clearAuthSession();
+        setCurrentUser(null);
+        setAddress(getAddressForUser(null));
+        setIsEditingAddress(true);
+      } else {
+        console.error("Could not validate the current sign-in session:", error);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (!showAuth || authView !== "form" || !googleClientId || !googleButtonRef.current) return undefined;
+
+    let cancelled = false;
+    const renderGoogleButton = () => {
+      if (cancelled || !window.google?.accounts?.id || !googleButtonRef.current) return;
+      window.google.accounts.id.initialize({
+        client_id: googleClientId,
+        callback: async ({ credential }) => {
+          setAuthError("");
+          setAuthNotice("");
+          setIsAuthBusy(true);
+          try {
+            const result = await loginWithGoogle({ credential, rememberMe });
+            writeAuthSession(result.user, result.token, rememberMe);
+            setCurrentUser(result.user);
+            setAddress(getAddressForUser(result.user));
+            setIsEditingAddress(!hasCompleteAddress(result.user.deliveryAddress));
+            setShowAuth(false);
+            setActivePanel("account");
+          } catch (error) {
+            setAuthError(error.message);
+          } finally {
+            setIsAuthBusy(false);
+          }
+        },
+      });
+      googleButtonRef.current.replaceChildren();
+      window.google.accounts.id.renderButton(googleButtonRef.current, {
+        theme: "outline",
+        size: "large",
+        text: "continue_with",
+        shape: "rectangular",
+        width: Math.min(360, googleButtonRef.current.clientWidth || 360),
+      });
+    };
+
+    const existingScript = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+    if (window.google?.accounts?.id) {
+      renderGoogleButton();
+    } else if (existingScript) {
+      existingScript.addEventListener("load", renderGoogleButton, { once: true });
+    } else {
+      const script = document.createElement("script");
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      script.defer = true;
+      script.onload = renderGoogleButton;
+      script.onerror = () => {
+        if (!cancelled) setAuthError("Google sign-in could not load. Please try again later.");
+      };
+      document.head.appendChild(script);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showAuth, authView, googleClientId, rememberMe]);
 
   useEffect(() => {
     const loadProducts = async () => {
@@ -247,44 +393,176 @@ function App() {
   const discount = getDiscountedTotal(subtotal);
   const finalTotal = subtotal - discount;
 
+  const finishSignIn = (result, shouldRemember = rememberMe) => {
+    writeAuthSession(result.user, result.token, shouldRemember);
+    setCurrentUser(result.user);
+    setAddress(getAddressForUser(result.user));
+    setIsEditingAddress(!hasCompleteAddress(result.user.deliveryAddress));
+    setShowAuth(false);
+    setAuthView("form");
+    setAuthError("");
+    setAuthNotice("");
+    setProfileSuccess(result.emailConfirmationSent === true
+      ? "Email verified; confirmation email sent."
+      : result.emailConfirmationSent === false ? result.message : "");
+    setActivePanel("account");
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setAuthError("");
+    setAuthNotice("");
+    setIsAuthBusy(true);
 
     try {
       const formData = new FormData(e.target);
       const payload = {
         email: formData.get("email"),
         password: formData.get("password"),
+        rememberMe,
       };
 
       if (!isLogin) {
+        if (payload.password !== formData.get("confirmPassword")) {
+          setAuthError("The passwords do not match.");
+          return;
+        }
         payload.name = formData.get("name");
         payload.mobile = formData.get("mobile");
         payload.address = formData.get("address");
       }
 
-      let authenticatedUser;
       if (isLogin) {
         const result = await loginUser(payload);
-        writeStoredValue("shopUser", result.user);
-        writeStoredValue("shopToken", result.token);
-        setCurrentUser(result.user);
-        authenticatedUser = result.user;
+        finishSignIn(result);
       } else {
         const result = await signupUser(payload);
-        writeStoredValue("shopUser", result.user);
-        writeStoredValue("shopToken", result.token);
-        setCurrentUser(result.user);
-        authenticatedUser = result.user;
+        setPendingAuthEmail(result.email);
+        setAuthView("verify-email");
+        setAuthNotice(result.message);
       }
-
-      setAddress(getAddressForUser(authenticatedUser));
-      setIsEditingAddress(!hasCompleteAddress(authenticatedUser.deliveryAddress));
-      setShowAuth(false);
-      setActivePanel("account");
     } catch (error) {
       setAuthError(error.message);
+    } finally {
+      setIsAuthBusy(false);
+    }
+  };
+
+  const handleVerifyEmail = async (event) => {
+    event.preventDefault();
+    setAuthError("");
+    setAuthNotice("");
+    setIsAuthBusy(true);
+    try {
+      const formData = new FormData(event.target);
+      const result = await verifyEmail({
+        email: pendingAuthEmail,
+        code: formData.get("code"),
+        rememberMe,
+      });
+      finishSignIn(result);
+    } catch (error) {
+      setAuthError(error.message);
+    } finally {
+      setIsAuthBusy(false);
+    }
+  };
+
+  const handleForgotPassword = async (event) => {
+    event.preventDefault();
+    setAuthError("");
+    setAuthNotice("");
+    setIsAuthBusy(true);
+    try {
+      const formData = new FormData(event.target);
+      const email = String(formData.get("email") || "").trim();
+      const result = await requestPasswordReset({ email });
+      setPendingAuthEmail(email);
+      setAuthView("reset-password");
+      setAuthNotice(result.message);
+    } catch (error) {
+      setAuthError(error.message);
+    } finally {
+      setIsAuthBusy(false);
+    }
+  };
+
+  const handleResetPassword = async (event) => {
+    event.preventDefault();
+    setAuthError("");
+    setAuthNotice("");
+    setIsAuthBusy(true);
+    try {
+      const formData = new FormData(event.target);
+      const password = String(formData.get("password") || "");
+      if (password !== formData.get("confirmPassword")) {
+        setAuthError("The passwords do not match.");
+        return;
+      }
+      const result = await resetPassword({
+        email: pendingAuthEmail,
+        code: formData.get("code"),
+        password,
+      });
+      setAuthView("form");
+      setIsLogin(true);
+      setAuthNotice(result.message);
+    } catch (error) {
+      setAuthError(error.message);
+    } finally {
+      setIsAuthBusy(false);
+    }
+  };
+
+  const handleResendAuthCode = async (purpose) => {
+    setAuthError("");
+    setAuthNotice("");
+    setIsAuthBusy(true);
+    try {
+      const result = await resendAuthCode({ email: pendingAuthEmail, purpose });
+      setAuthNotice(result.message);
+    } catch (error) {
+      setAuthError(error.message);
+    } finally {
+      setIsAuthBusy(false);
+    }
+  };
+
+  const handleProfileSubmit = async (event) => {
+    event.preventDefault();
+    setProfileError("");
+    setProfileSuccess("");
+    const formData = new FormData(event.target);
+    const newPassword = String(formData.get("newPassword") || "");
+    if (newPassword && newPassword !== formData.get("confirmPassword")) {
+      setProfileError("The new passwords do not match.");
+      return;
+    }
+
+    const token = readStoredValue("shopToken", "");
+    if (typeof token !== "string" || !token) {
+      setProfileError("Your sign-in session has expired. Please sign in again.");
+      return;
+    }
+
+    setIsSavingProfile(true);
+    try {
+      const result = await updateProfile({
+        name: formData.get("name"),
+        mobile: formData.get("mobile"),
+        currentPassword: formData.get("currentPassword"),
+        newPassword,
+        rememberMe: isRememberedSession(),
+      }, token);
+      writeAuthSession(result.user, result.token || token, isRememberedSession());
+      setCurrentUser(result.user);
+      setAddress(getAddressForUser(result.user));
+      setIsEditingProfile(false);
+      setProfileSuccess("Your profile has been updated.");
+    } catch (error) {
+      setProfileError(error.message);
+    } finally {
+      setIsSavingProfile(false);
     }
   };
 
@@ -316,7 +594,7 @@ function App() {
     try {
       const deliveryAddress = await saveDeliveryAddress(address, token);
       const updatedUser = { ...currentUser, deliveryAddress };
-      writeStoredValue("shopUser", updatedUser);
+      writeAuthSession(updatedUser, token, isRememberedSession());
       setCurrentUser(updatedUser);
       setAddress(getAddressForUser(updatedUser));
       setIsEditingAddress(false);
@@ -723,18 +1001,35 @@ function App() {
                   <h3>{currentUser.name}</h3>
                   <p>{currentUser.email}</p>
                   {currentUser.mobile && <p>{currentUser.mobile}</p>}
-                  <button className="secondary-action" onClick={() => {
-                    if (typeof window !== "undefined") {
-                      window.localStorage.removeItem("shopUser");
-                      window.localStorage.removeItem("shopToken");
-                    }
+                  {profileSuccess && <p className="auth-notice" role="status">{profileSuccess}</p>}
+                  {!isEditingProfile ? (
+                    <>
+                      <button className="checkout-btn" onClick={() => { setProfileError(""); setProfileSuccess(""); setIsEditingProfile(true); }}>
+                        Edit profile
+                      </button>
+                      <button className="secondary-action" onClick={() => {
+                    clearAuthSession();
                     setCurrentUser(null);
                     setAddress(getAddressForUser(null));
                     setIsEditingAddress(true);
+                    setIsEditingProfile(false);
                     setIsCheckout(false);
                     setCheckoutError("");
                     setActivePanel("");
                   }}>Sign out</button>
+                    </>
+                  ) : (
+                    <form className="auth-form profile-form" onSubmit={handleProfileSubmit}>
+                      <input name="name" type="text" defaultValue={currentUser.name} minLength="2" maxLength="100" placeholder="Full name" required />
+                      <input name="mobile" type="tel" defaultValue={currentUser.mobile || ""} pattern="\+?[0-9\s()-]{7,20}" placeholder="Mobile number" required />
+                      {currentUser.hasPassword && <input name="currentPassword" type="password" placeholder="Current password (to change password)" />}
+                      <input name="newPassword" type="password" minLength="8" maxLength="72" pattern="(?=.*[A-Za-z])(?=.*\d).{8,}" placeholder="New password (optional)" />
+                      <input name="confirmPassword" type="password" minLength="8" maxLength="72" placeholder="Confirm new password" />
+                      {profileError && <p className="auth-error" role="alert">{profileError}</p>}
+                      <button type="submit" disabled={isSavingProfile}>{isSavingProfile ? "Saving..." : "Save profile"}</button>
+                      <button type="button" className="secondary-action" onClick={() => { setIsEditingProfile(false); setProfileError(""); }}>Cancel</button>
+                    </form>
+                  )}
                 </div>
               ) : (
                 <div className="account-content">
@@ -881,6 +1176,9 @@ function App() {
         <div className="auth-overlay" onClick={() => setShowAuth(false)}>
           <div
             className="auth-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="auth-modal-title"
             onClick={(e) => e.stopPropagation()}
             style={{ position: "relative" }}
           >
@@ -888,38 +1186,117 @@ function App() {
               <X size={20} />
             </button>
 
-            <div className="auth-tabs">
-              <button
-                className={`tab-btn ${isLogin ? "active" : ""}`}
-                onClick={() => setIsLogin(true)}
-              >
-                Login
-              </button>
-              <button
-                className={`tab-btn ${!isLogin ? "active" : ""}`}
-                onClick={() => setIsLogin(false)}
-              >
-                Create Account
-              </button>
-            </div>
+            <h2 id="auth-modal-title" className="auth-heading">
+              {authView === "verify-email" ? "Verify your email" : authView === "reset-password" ? "Reset password" : authView === "forgot-password" ? "Forgot password" : "Welcome to DESIRE"}
+            </h2>
+            {authView === "form" && (
+              <>
+                <div className="auth-tabs">
+                  <button
+                    type="button"
+                    className={`tab-btn ${isLogin ? "active" : ""}`}
+                    onClick={() => { setIsLogin(true); setAuthError(""); setAuthNotice(""); }}
+                  >
+                    Login
+                  </button>
+                  <button
+                    type="button"
+                    className={`tab-btn ${!isLogin ? "active" : ""}`}
+                    onClick={() => { setIsLogin(false); setAuthError(""); setAuthNotice(""); }}
+                  >
+                    Create Account
+                  </button>
+                </div>
 
-            <form className="auth-form" onSubmit={handleSubmit}>
-              {!isLogin && (
-                <input type="text" name="name" placeholder="Full Name" required />
-              )}
-              <input type="email" name="email" placeholder="Email" required />
-              <input type="password" name="password" placeholder="Password" required />
-              {!isLogin && (
-                <>
-                  <input type="tel" name="mobile" placeholder="Mobile Number" required />
-                  <input type="text" name="address" placeholder="Address" required />
-                </>
-              )}
+                <form className="auth-form" onSubmit={handleSubmit}>
+                  {!isLogin && (
+                    <input type="text" name="name" placeholder="Full name" minLength="2" maxLength="100" required />
+                  )}
+                  <input type="email" name="email" placeholder="Email" autoComplete="email" required />
+                  <div className="password-input-wrap">
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      name="password"
+                      placeholder={isLogin ? "DESIRE account password" : "Create a DESIRE password"}
+                      autoComplete={isLogin ? "current-password" : "new-password"}
+                      minLength={isLogin ? undefined : "8"}
+                      maxLength={isLogin ? undefined : "72"}
+                      pattern={isLogin ? undefined : "(?=.*[A-Za-z])(?=.*\\d).{8,}"}
+                      title={isLogin ? undefined : "Use 8-72 bytes, including a letter and a number."}
+                      required
+                    />
+                    <button type="button" className="password-toggle" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? "Hide password" : "Show password"}>
+                      {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
+                  {!isLogin && <p className="auth-description">Choose a password for DESIRE. Never enter your email account password here.</p>}
+                  {!isLogin && (
+                    <>
+                      <input type="password" name="confirmPassword" placeholder="Confirm password" minLength="8" maxLength="72" required />
+                      <input type="tel" name="mobile" placeholder="Mobile number" pattern="\+?[0-9\s()-]{7,20}" required />
+                      <input type="text" name="address" placeholder="Address" minLength="5" required />
+                    </>
+                  )}
+                  <label className="remember-me">
+                    <input type="checkbox" checked={rememberMe} onChange={(event) => setRememberMe(event.target.checked)} />
+                    <span>Remember me on this device</span>
+                  </label>
+                  {authError && <p className="auth-error" role="alert">{authError}</p>}
+                  {authNotice && <p className="auth-notice" role="status">{authNotice}</p>}
+                  <button type="submit" disabled={isAuthBusy}>{isAuthBusy ? "Please wait..." : isLogin ? "Sign in" : "Create account"}</button>
+                </form>
+                {isLogin && <button type="button" className="auth-link" onClick={() => { setAuthView("forgot-password"); setAuthError(""); setAuthNotice(""); }}>Forgot password?</button>}
+                <div className="auth-divider"><span>or</span></div>
+                {googleClientId ? (
+                  <div className="google-signin" ref={googleButtonRef} />
+                ) : (
+                  <>
+                    <button className="google-signin-unavailable" type="button" disabled>Continue with Google</button>
+                    <p className="auth-setup-note">Google sign-in needs a Google OAuth Client ID in the frontend and backend settings.</p>
+                  </>
+                )}
+              </>
+            )}
 
-              {authError && <p className="auth-error">{authError}</p>}
+            {authView === "verify-email" && (
+              <form className="auth-form" onSubmit={handleVerifyEmail}>
+                <p className="auth-description">Enter the 6-digit code sent to <strong>{pendingAuthEmail}</strong>. It expires in 10 minutes.</p>
+                <input name="code" inputMode="numeric" pattern="[0-9]{6}" maxLength="6" placeholder="6-digit email code" autoComplete="one-time-code" required />
+                {authError && <p className="auth-error" role="alert">{authError}</p>}
+                {authNotice && <p className="auth-notice" role="status">{authNotice}</p>}
+                <button type="submit" disabled={isAuthBusy}>{isAuthBusy ? "Verifying..." : "Verify email"}</button>
+                <button type="button" className="auth-link" onClick={() => handleResendAuthCode("signup")} disabled={isAuthBusy}>Resend code</button>
+                <button type="button" className="auth-link" onClick={() => { setAuthView("form"); setIsLogin(false); setAuthError(""); setAuthNotice(""); }}>Back to sign up</button>
+              </form>
+            )}
 
-              <button type="submit">{isLogin ? "Sign in" : "Create account"}</button>
-            </form>
+            {authView === "forgot-password" && (
+              <form className="auth-form" onSubmit={handleForgotPassword}>
+                <p className="auth-description">We’ll send a one-time reset code to your email address.</p>
+                <input type="email" name="email" placeholder="Email" autoComplete="email" required />
+                {authError && <p className="auth-error" role="alert">{authError}</p>}
+                <button type="submit" disabled={isAuthBusy}>{isAuthBusy ? "Sending..." : "Send reset code"}</button>
+                <button type="button" className="auth-link" onClick={() => { setAuthView("form"); setAuthError(""); }}>Back to login</button>
+              </form>
+            )}
+
+            {authView === "reset-password" && (
+              <form className="auth-form" onSubmit={handleResetPassword}>
+                <p className="auth-description">{authNotice || `Enter the reset code sent to ${pendingAuthEmail}.`}</p>
+                <input name="code" inputMode="numeric" pattern="[0-9]{6}" maxLength="6" placeholder="6-digit reset code" autoComplete="one-time-code" required />
+                <div className="password-input-wrap">
+                  <input name="password" type={showPassword ? "text" : "password"} minLength="8" maxLength="72" pattern="(?=.*[A-Za-z])(?=.*\d).{8,}" placeholder="New password" required />
+                  <button type="button" className="password-toggle" onClick={() => setShowPassword((value) => !value)} aria-label={showPassword ? "Hide password" : "Show password"}>
+                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+                <input name="confirmPassword" type="password" minLength="8" maxLength="72" placeholder="Confirm new password" required />
+                {authError && <p className="auth-error" role="alert">{authError}</p>}
+                <button type="submit" disabled={isAuthBusy}>{isAuthBusy ? "Saving..." : "Reset password"}</button>
+                <button type="button" className="auth-link" onClick={() => handleResendAuthCode("password-reset")} disabled={isAuthBusy}>Resend code</button>
+                <button type="button" className="auth-link" onClick={() => { setAuthView("form"); setIsLogin(true); setAuthError(""); setAuthNotice(""); }}>Back to login</button>
+              </form>
+            )}
           </div>
         </div>
       )}

@@ -1,11 +1,9 @@
+import './config.js';
 import express from 'express';
 import cors from 'cors';
-import dotenv from 'dotenv';
 import authRoutes from './routes/auth.js';
 import productRoutes from './routes/products.js';
 import paymentRoutes from './routes/payments.js';
-
-dotenv.config();
 
 const app = express();
 const PORT = process.env.PORT || 5000;

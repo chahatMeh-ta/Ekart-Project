@@ -20,7 +20,53 @@ export async function getProducts(category = "All", query = "") {
 }
 
 export async function loginUser(payload) {
-  const response = await fetch(`${API_BASE}/auth/login`, {
+  return postAuth("/login", payload);
+}
+
+export async function signupUser(payload) {
+  return postAuth("/signup", payload);
+}
+
+export async function verifyEmail(payload) {
+  return postAuth("/verify-email", payload);
+}
+
+export async function resendAuthCode(payload) {
+  return postAuth("/resend-code", payload);
+}
+
+export async function requestPasswordReset(payload) {
+  return postAuth("/forgot-password", payload);
+}
+
+export async function resetPassword(payload) {
+  return postAuth("/reset-password", payload);
+}
+
+export async function loginWithGoogle(payload) {
+  return postAuth("/google", payload);
+}
+
+export async function getCurrentUser(token) {
+  const response = await fetch(`${API_BASE}/auth/session`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  let data = {};
+  try {
+    data = await response.json();
+  } catch {
+    data = {};
+  }
+  if (!response.ok) {
+    const error = new Error(data.message || "Your sign-in session is no longer valid.");
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+async function postAuth(path, payload) {
+  const response = await fetch(`${API_BASE}/auth${path}`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -31,17 +77,20 @@ export async function loginUser(payload) {
   const data = await response.json();
 
   if (!response.ok) {
-    throw new Error(data.message || "Login failed");
+    const error = new Error(data.message || "Login failed");
+    error.status = response.status;
+    throw error;
   }
 
   return data;
 }
 
-export async function signupUser(payload) {
-  const response = await fetch(`${API_BASE}/auth/signup`, {
-    method: "POST",
+export async function updateProfile(payload, token) {
+  const response = await fetch(`${API_BASE}/auth/profile`, {
+    method: "PUT",
     headers: {
       "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify(payload),
   });
