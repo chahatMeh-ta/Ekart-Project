@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Eye, EyeOff, Heart, Mic, Search, ShoppingBag, UserRound, X } from "lucide-react";
 import {
-  createPaymentOrder,
   getCurrentUser,
   getProducts,
   loginUser,
   loginWithGoogle,
+  placeDemoOrder,
   requestPasswordReset,
   resendAuthCode,
   resetPassword,
@@ -128,6 +128,8 @@ function App() {
   const [isSavingAddress, setIsSavingAddress] = useState(false);
   const [paymentDone, setPaymentDone] = useState(false);
   const [showRazorpay, setShowRazorpay] = useState(false);
+  const [isPlacingOrder, setIsPlacingOrder] = useState(false);
+  const [orderEmailStatus, setOrderEmailStatus] = useState("");
   const [products, setProducts] = useState([]);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedSize, setSelectedSize] = useState("");
@@ -634,7 +636,14 @@ function App() {
     addToCart(selectedProduct, selectedSize);
   };
 
-  const handlePayment = async () => {
+  const handlePayment = () => {
+    if (!currentUser) {
+      setCheckoutError("Please sign in to place an order and receive its confirmation email.");
+      setIsLogin(true);
+      setShowAuth(true);
+      return;
+    }
+
     if (cart.length === 0) {
       setCheckoutError("Your cart is empty. Add a product before checkout.");
       return;
@@ -655,20 +664,36 @@ function App() {
       return;
     }
 
-    try {
-      setCheckoutError("");
-      await createPaymentOrder(finalTotal.toFixed(0));
-      setShowRazorpay(true);
-    } catch (error) {
-      setCheckoutError(error.message);
-    }
+    setCheckoutError("");
+    setPaymentDone(false);
+    setOrderEmailStatus("");
+    setShowRazorpay(true);
   };
 
-  const confirmPayment = () => {
-    setShowRazorpay(false);
-    setPaymentDone(true);
-    setCart([]);
-    setIsCheckout(false);
+  const confirmPayment = async () => {
+    const token = readStoredValue("shopToken", "");
+    if (typeof token !== "string" || !token) {
+      setCheckoutError("Your sign-in session has expired. Please sign in again.");
+      return;
+    }
+
+    setCheckoutError("");
+    setIsPlacingOrder(true);
+    try {
+      const order = await placeDemoOrder({
+        items: cart.map(({ id, quantity, size }) => ({ id, quantity, size })),
+        address,
+      }, token);
+      setOrderEmailStatus(`Confirmation email sent to ${order.email}. This was a demo order; no payment was processed.`);
+      setShowRazorpay(false);
+      setPaymentDone(true);
+      setCart([]);
+      setIsCheckout(false);
+    } catch (error) {
+      setCheckoutError(error.message);
+    } finally {
+      setIsPlacingOrder(false);
+    }
   };
 
   const cartCount = cart.reduce((total, item) => total + item.quantity, 0);
@@ -933,24 +958,21 @@ function App() {
             {checkoutError && <p className="checkout-error" role="alert">{checkoutError}</p>}
 
             {!isEditingAddress && <div className="payment-box">
-              <h4>Payment</h4>
+              <h4>Demo payment</h4>
               <div className="summary-row">
                 <span>Bill Amount</span>
                 <strong>₹{finalTotal.toFixed(0)}</strong>
               </div>
 
               <button className="pay-btn" onClick={handlePayment}>
-                Pay Now
+                Continue to demo order
               </button>
             </div>}
 
             {paymentDone && (
               <div className="success-box">
-                <h4>Payment Successful</h4>
-                <p>
-                  Your order has been placed successfully. Email confirmation will
-                  be sent to your registered email.
-                </p>
+                <h4>Demo order placed</h4>
+                <p>{orderEmailStatus}</p>
               </div>
             )}
           </section>
@@ -959,7 +981,7 @@ function App() {
         {showRazorpay && (
           <div className="razorpay-modal">
             <div className="razorpay-card">
-              <h3>Razorpay Checkout</h3>
+              <h3>Demo Order Confirmation</h3>
               <div className="payment-method-info">
                 <span>Order Amount</span>
                 <strong>₹{finalTotal.toFixed(0)}</strong>
@@ -975,8 +997,17 @@ function App() {
                 <strong>{address.city || "Not provided"}</strong>
               </div>
 
-              <button className="razorpay-btn" onClick={confirmPayment}>
-                Confirm Payment
+              <p>This demo does not charge you. The order email will go to {currentUser?.email}.</p>
+              {checkoutError && <p className="checkout-error" role="alert">{checkoutError}</p>}
+              <button className="razorpay-btn" onClick={confirmPayment} disabled={isPlacingOrder}>
+                {isPlacingOrder ? "Sending confirmation..." : "Place Demo Order"}
+              </button>
+              <button
+                className="secondary-action"
+                onClick={() => { setShowRazorpay(false); setCheckoutError(""); }}
+                disabled={isPlacingOrder}
+              >
+                Cancel
               </button>
             </div>
           </div>
@@ -1095,11 +1126,11 @@ function App() {
                     {checkoutError && <p className="checkout-error" role="alert">{checkoutError}</p>}
                     {!isEditingAddress && <div className="drawer-summary">
                       <div className="summary-row total"><span>Payable</span><strong>₹{finalTotal.toFixed(0)}</strong></div>
-                      <button className="checkout-btn" onClick={handlePayment}>Continue to payment</button>
+                      <button className="checkout-btn" onClick={handlePayment}>Continue to demo order</button>
                     </div>}
                   </div>
                 )}
-                {paymentDone && <div className="success-box"><strong>Order placed</strong><p>Payment confirmation will appear here.</p></div>}
+                {paymentDone && <div className="success-box"><strong>Demo order placed</strong><p>{orderEmailStatus}</p></div>}
               </>
             )}
           </aside>

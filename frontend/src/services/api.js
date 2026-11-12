@@ -140,3 +140,22 @@ export async function createPaymentOrder(amount) {
 
   return data;
 }
+
+export async function placeDemoOrder(payload, token) {
+  const response = await fetch(`${API_BASE}/payments/demo-order`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "The order confirmation email could not be sent.");
+  }
+
+  return data;
+}

@@ -121,7 +121,7 @@ function verifyChallenge(email, purpose, submittedCode) {
   return challenge;
 }
 
-const authenticate = (req, res, next) => {
+export const authenticate = (req, res, next) => {
   const authorization = req.get('authorization') || '';
   const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
   if (!token) {

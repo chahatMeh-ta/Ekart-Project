@@ -464,6 +464,10 @@ const products = [
   }),
 ];
 
+export function findProductById(id) {
+  return products.find((product) => product.id === id) || null;
+}
+
 function tokenize(value) {
   return value.toLowerCase().split(/[^a-z0-9]+/).filter((token) => token.length > 1);
 }

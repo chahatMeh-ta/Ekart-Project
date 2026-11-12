@@ -1,6 +1,10 @@
 import express from 'express';
 import Razorpay from 'razorpay';
 import nodemailer from 'nodemailer';
+import { randomUUID } from 'node:crypto';
+import { authenticate } from './auth.js';
+import { findProductById } from './products.js';
+import { AuthEmailError, sendOrderConfirmation } from '../email.js';
 
 const router = express.Router();
 
@@ -48,6 +52,80 @@ const sendOrderEmail = async ({ email, orderId, amount, products, address }) => 
     return false;
   }
 };
+
+router.post('/demo-order', authenticate, async (req, res) => {
+  const { items, address } = req.body || {};
+  if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
+    return res.status(400).json({ message: 'Your order must contain between 1 and 50 items.' });
+  }
+
+  const addressFields = ['name', 'phone', 'street', 'city', 'state', 'pincode'];
+  if (
+    !address
+    || addressFields.some((field) => (
+      typeof address[field] !== 'string'
+      || !address[field].trim()
+      || address[field].length > 200
+    ))
+  ) {
+    return res.status(400).json({ message: 'Please provide a complete delivery address.' });
+  }
+
+  const orderItems = [];
+  for (const item of items) {
+    const productId = Number(item?.id);
+    const quantity = Number(item?.quantity);
+    const product = Number.isSafeInteger(productId) ? findProductById(productId) : null;
+    if (!product || !Number.isInteger(quantity) || quantity < 1 || quantity > 50) {
+      return res.status(400).json({ message: 'Your order contains an invalid product or quantity.' });
+    }
+
+    const size = typeof item.size === 'string' ? item.size.trim() : '';
+    if (product.sizes?.length && !product.sizes.includes(size)) {
+      return res.status(400).json({ message: `Please choose a valid size for ${product.name}.` });
+    }
+
+    orderItems.push({
+      name: product.name,
+      type: product.type,
+      color: product.color,
+      fabric: product.fabric,
+      size,
+      quantity,
+      price: product.price,
+    });
+  }
+
+  const subtotal = orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const total = Math.round(subtotal >= 6000 ? subtotal * 0.9 : subtotal);
+  const createdAt = new Date();
+  const order = {
+    orderId: `DEMO-${randomUUID().slice(0, 8).toUpperCase()}`,
+    createdAt,
+    items: orderItems,
+    subtotal,
+    discount: subtotal - total,
+    total,
+    address: Object.fromEntries(addressFields.map((field) => [field, address[field].trim()])),
+  };
+
+  try {
+    await sendOrderConfirmation(req.user.email, order);
+  } catch (error) {
+    console.error('Order confirmation email delivery failed:', error.name);
+    const message = error instanceof AuthEmailError
+      ? error.message
+      : 'The order confirmation email could not be sent. Please try again.';
+    return res.status(502).json({ message });
+  }
+
+  return res.json({
+    success: true,
+    orderId: order.orderId,
+    createdAt: createdAt.toISOString(),
+    email: req.user.email,
+  });
+});
 
 router.post('/create-order', async (req, res) => {
   const { amount, currency = 'INR', receipt = 'order_rcptid_11' } = req.body;
