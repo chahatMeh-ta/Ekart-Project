@@ -98,6 +98,14 @@ function readStoredValue(key, fallbackValue) {
   }
 }
 
+function getWishlistStorageKey(user) {
+  return user?.id ? `shopWishlist:${user.id}` : "shopWishlist";
+}
+
+function readWishlistForUser(user) {
+  return readStoredValue(getWishlistStorageKey(user), []);
+}
+
 function writeStoredValue(key, value) {
   try {
     if (typeof window !== "undefined") {
@@ -154,11 +162,11 @@ function App() {
   const [orderHistory, setOrderHistory] = useState([]);
   const [isLoadingOrderHistory, setIsLoadingOrderHistory] = useState(false);
   const [orderHistoryError, setOrderHistoryError] = useState("");
-  const [wishlist, setWishlist] = useState(() => readStoredValue("shopWishlist", []));
   const [currentUser, setCurrentUser] = useState(() => {
     const token = readStoredValue("shopToken", "");
     return token ? readStoredValue("shopUser", null) : null;
   });
+  const [wishlist, setWishlist] = useState(() => readWishlistForUser(currentUser));
   const [isListening, setIsListening] = useState(false);
   const [isCheckout, setIsCheckout] = useState(false);
   const [address, setAddress] = useState(() => getAddressForUser(currentUser));
@@ -204,6 +212,7 @@ function App() {
       if (error.status === 401) {
         clearAuthSession();
         setCurrentUser(null);
+        setWishlist(readWishlistForUser(null));
         setAddress(getAddressForUser(null));
         setIsEditingAddress(true);
       } else {
@@ -232,6 +241,7 @@ function App() {
             const result = await loginWithGoogle({ credential, rememberMe });
             writeAuthSession(result.user, result.token, rememberMe);
             setCurrentUser(result.user);
+            setWishlist(readWishlistForUser(result.user));
             setAccountView("profile");
             setAddress(getAddressForUser(result.user));
             setIsEditingAddress(!hasCompleteAddress(result.user.deliveryAddress));
@@ -362,7 +372,7 @@ function App() {
       const updated = current.some((item) => item.id === product.id)
         ? current.filter((item) => item.id !== product.id)
         : [...current, product];
-      writeStoredValue("shopWishlist", updated);
+      writeStoredValue(getWishlistStorageKey(currentUser), updated);
       return updated;
     });
   };
@@ -455,6 +465,7 @@ function App() {
   const finishSignIn = (result, shouldRemember = rememberMe) => {
     writeAuthSession(result.user, result.token, shouldRemember);
     setCurrentUser(result.user);
+    setWishlist(readWishlistForUser(result.user));
     setAccountView("profile");
     setAddress(getAddressForUser(result.user));
     setIsEditingAddress(!hasCompleteAddress(result.user.deliveryAddress));
@@ -1245,6 +1256,7 @@ function App() {
                           <button className="secondary-action" onClick={() => {
                             clearAuthSession();
                             setCurrentUser(null);
+                            setWishlist(readWishlistForUser(null));
                             setAccountView("profile");
                             setOrderHistory([]);
                             setAddress(getAddressForUser(null));
