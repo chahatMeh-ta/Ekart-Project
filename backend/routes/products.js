@@ -906,6 +906,11 @@ router.get('/', (req, res) => {
 
   const searchProducts = queryTokens.includes('decor')
     ? categoryProducts.filter((product) => product.category === 'Home Decor')
+    : queryTokens.length === 1 && ['top', 'tops'].includes(queryTokens[0])
+      ? categoryProducts.filter((product) => (
+        ['Women', 'Men'].includes(product.category)
+        && tokenize([product.type, ...(product.tags || [])].join(' ')).includes('top')
+      ))
     : categoryProducts;
 
   const scoredProducts = searchProducts.map((product) => {
