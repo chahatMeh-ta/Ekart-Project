@@ -67,6 +67,21 @@ database.exec(`
   )
 `);
 
+database.exec(`
+  CREATE TABLE IF NOT EXISTS payment_orders (
+    order_id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    amount_paise INTEGER NOT NULL,
+    currency TEXT NOT NULL,
+    order_data TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    payment_id TEXT,
+    email_sent INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )
+`);
+
 export function findUserByEmail(email) {
   return database.prepare('SELECT * FROM users WHERE email = ?').get(email.trim());
 }
@@ -177,4 +192,28 @@ export function incrementAuthChallengeAttempts(email, purpose) {
 export function deleteAuthChallenge(email, purpose) {
   database.prepare('DELETE FROM auth_challenges WHERE email = ? AND purpose = ?')
     .run(email.trim().toLowerCase(), purpose);
+}
+
+export function createPaymentOrderRecord({ orderId, userId, amountPaise, currency, order }) {
+  database.prepare(`
+    INSERT INTO payment_orders (order_id, user_id, amount_paise, currency, order_data)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(orderId, userId, amountPaise, currency, JSON.stringify(order));
+}
+
+export function findPaymentOrder(orderId) {
+  return database.prepare('SELECT * FROM payment_orders WHERE order_id = ?').get(orderId) || null;
+}
+
+export function markPaymentOrderPaid(orderId, paymentId) {
+  return database.prepare(`
+    UPDATE payment_orders
+    SET status = 'paid', payment_id = ?
+    WHERE order_id = ? AND status = 'pending'
+  `).run(paymentId, orderId);
+}
+
+export function markPaymentOrderEmailSent(orderId) {
+  database.prepare('UPDATE payment_orders SET email_sent = 1 WHERE order_id = ?')
+    .run(orderId);
 }

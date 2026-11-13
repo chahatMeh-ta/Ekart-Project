@@ -123,26 +123,8 @@ export async function saveDeliveryAddress(address, token) {
   return data.deliveryAddress;
 }
 
-export async function createPaymentOrder(amount) {
+export async function createPaymentOrder(payload, token) {
   const response = await fetch(`${API_BASE}/payments/create-order`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ amount }),
-  });
-
-  const data = await response.json();
-
-  if (!response.ok) {
-    throw new Error(data.message || "Payment failed");
-  }
-
-  return data;
-}
-
-export async function placeDemoOrder(payload, token) {
-  const response = await fetch(`${API_BASE}/payments/demo-order`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -154,7 +136,26 @@ export async function placeDemoOrder(payload, token) {
   const data = await response.json();
 
   if (!response.ok) {
-    throw new Error(data.message || "The order confirmation email could not be sent.");
+    throw new Error(data.message || "Could not start the payment.");
+  }
+
+  return data;
+}
+
+export async function verifyPayment(payload, token) {
+  const response = await fetch(`${API_BASE}/payments/verify`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.message || "Payment verification failed.");
   }
 
   return data;

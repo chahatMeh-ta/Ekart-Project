@@ -12,3 +12,9 @@ To enable Google sign-in, create a Google OAuth client ID for a Web application,
 - `frontend/.env` as `VITE_GOOGLE_CLIENT_ID` (copy `frontend/.env.example`)
 
 Restart both development servers after changing environment settings. The frontend client ID is public; do not put a Google client secret in frontend configuration.
+
+## Razorpay payments
+
+Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in `backend/.env`, then restart the backend. Use a matching pair of Razorpay test-mode keys while testing; live-mode payments can charge real money. Keep the secret key on the backend, do not share it, and never commit `.env`.
+
+The checkout sends the cart and delivery address to the authenticated backend. The backend calculates the total from its product catalog, creates the Razorpay order, and verifies the returned payment signature and captured payment before sending the order confirmation email. Razorpay Checkout also needs an internet connection in the browser.

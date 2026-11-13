@@ -1,74 +1,49 @@
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import Razorpay from 'razorpay';
-import nodemailer from 'nodemailer';
-import { randomUUID } from 'node:crypto';
 import { authenticate } from './auth.js';
+import {
+  createPaymentOrderRecord,
+  findPaymentOrder,
+  markPaymentOrderEmailSent,
+  markPaymentOrderPaid,
+} from '../database.js';
+import { sendOrderConfirmation } from '../email.js';
 import { findProductById } from './products.js';
-import { AuthEmailError, sendOrderConfirmation } from '../email.js';
 
 const router = express.Router();
+const addressFields = ['name', 'phone', 'street', 'city', 'state', 'pincode'];
 
-const razorpay = new Razorpay({
-  key_id: process.env.RAZORPAY_KEY_ID || 'rzp_test_1234567890',
-  key_secret: process.env.RAZORPAY_KEY_SECRET || 'demo_secret_key',
-});
+function getRazorpay() {
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  if (!keyId || !keySecret || keyId.startsWith('your_') || keySecret.startsWith('your_')) {
+    return null;
+  }
 
-const sendOrderEmail = async ({ email, orderId, amount, products, address }) => {
-  const transporter = nodemailer.createTransport({
-    host: process.env.EMAIL_HOST || 'smtp.gmail.com',
-    port: Number(process.env.EMAIL_PORT || 587),
-    secure: false,
-    auth: {
-      user: process.env.EMAIL_USER || 'your_email@gmail.com',
-      pass: process.env.EMAIL_PASS || 'your_email_password',
-    },
-  });
-
-  const productList = products
-    .map(
-      (item) => `- ${item.name} x ${item.quantity} = ₹${item.price * item.quantity}`
-    )
-    .join('<br>');
-
-  const mailOptions = {
-    from: process.env.EMAIL_USER || 'your_email@gmail.com',
-    to: email,
-    subject: `Your ShoppingCartWeb Order ${orderId}`,
-    html: `
-      <h2>Order Confirmed</h2>
-      <p><strong>Order ID:</strong> ${orderId}</p>
-      <p><strong>Total Amount:</strong> ₹${amount}</p>
-      <p><strong>Delivery Address:</strong> ${address}</p>
-      <h3>Products</h3>
-      <p>${productList}</p>
-    `,
+  return {
+    keyId,
+    client: new Razorpay({ key_id: keyId, key_secret: keySecret }),
   };
+}
 
-  try {
-    await transporter.sendMail(mailOptions);
-    return true;
-  } catch (error) {
-    console.log('Email sending failed:', error.message);
-    return false;
-  }
-};
-
-router.post('/demo-order', authenticate, async (req, res) => {
-  const { items, address } = req.body || {};
+function getOrderDetails(body) {
+  const { items, address } = body || {};
   if (!Array.isArray(items) || items.length === 0 || items.length > 50) {
-    return res.status(400).json({ message: 'Your order must contain between 1 and 50 items.' });
+    return { error: 'Your order must contain between 1 and 50 items.' };
   }
 
-  const addressFields = ['name', 'phone', 'street', 'city', 'state', 'pincode'];
   if (
     !address
+    || typeof address !== 'object'
+    || Array.isArray(address)
     || addressFields.some((field) => (
       typeof address[field] !== 'string'
       || !address[field].trim()
       || address[field].length > 200
     ))
   ) {
-    return res.status(400).json({ message: 'Please provide a complete delivery address.' });
+    return { error: 'Please provide a complete delivery address.' };
   }
 
   const orderItems = [];
@@ -77,12 +52,12 @@ router.post('/demo-order', authenticate, async (req, res) => {
     const quantity = Number(item?.quantity);
     const product = Number.isSafeInteger(productId) ? findProductById(productId) : null;
     if (!product || !Number.isInteger(quantity) || quantity < 1 || quantity > 50) {
-      return res.status(400).json({ message: 'Your order contains an invalid product or quantity.' });
+      return { error: 'Your order contains an invalid product or quantity.' };
     }
 
-    const size = typeof item.size === 'string' ? item.size.trim() : '';
+    const size = typeof item?.size === 'string' ? item.size.trim() : '';
     if (product.sizes?.length && !product.sizes.includes(size)) {
-      return res.status(400).json({ message: `Please choose a valid size for ${product.name}.` });
+      return { error: `Please choose a valid size for ${product.name}.` };
     }
 
     orderItems.push({
@@ -98,84 +73,163 @@ router.post('/demo-order', authenticate, async (req, res) => {
 
   const subtotal = orderItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const total = Math.round(subtotal >= 6000 ? subtotal * 0.9 : subtotal);
-  const createdAt = new Date();
-  const order = {
-    orderId: `DEMO-${randomUUID().slice(0, 8).toUpperCase()}`,
-    createdAt,
-    items: orderItems,
-    subtotal,
-    discount: subtotal - total,
-    total,
-    address: Object.fromEntries(addressFields.map((field) => [field, address[field].trim()])),
-  };
+  const amountPaise = total * 100;
+  if (!Number.isSafeInteger(amountPaise) || amountPaise < 100) {
+    return { error: 'The order total is invalid.' };
+  }
 
+  return {
+    order: {
+      items: orderItems,
+      subtotal,
+      discount: subtotal - total,
+      total,
+      address: Object.fromEntries(addressFields.map((field) => [field, address[field].trim()])),
+    },
+    amountPaise,
+  };
+}
+
+router.post('/create-order', authenticate, async (req, res) => {
+  const details = getOrderDetails(req.body);
+  if (details.error) {
+    return res.status(400).json({ message: details.error });
+  }
+
+  const razorpayConfig = getRazorpay();
+  if (!razorpayConfig) {
+    return res.status(503).json({ message: 'Razorpay is not configured. Check the backend payment keys.' });
+  }
+
+  const receipt = `desire_${randomUUID().replace(/-/g, '').slice(0, 20)}`;
   try {
-    await sendOrderConfirmation(req.user.email, order);
+    const razorpayOrder = await razorpayConfig.client.orders.create({
+      amount: details.amountPaise,
+      currency: 'INR',
+      receipt,
+    });
+
+    createPaymentOrderRecord({
+      orderId: razorpayOrder.id,
+      userId: req.userId,
+      amountPaise: details.amountPaise,
+      currency: 'INR',
+      order: details.order,
+    });
+
+    return res.json({
+      success: true,
+      keyId: razorpayConfig.keyId,
+      order: {
+        id: razorpayOrder.id,
+        amount: razorpayOrder.amount,
+        currency: razorpayOrder.currency,
+      },
+    });
   } catch (error) {
-    console.error('Order confirmation email delivery failed:', error.name);
-    const message = error instanceof AuthEmailError
-      ? error.message
-      : 'The order confirmation email could not be sent. Please try again.';
-    return res.status(502).json({ message });
+    console.error('Razorpay order creation failed:', error.code || error.name);
+    return res.status(502).json({ message: 'Could not start the payment. Please try again.' });
+  }
+});
+
+router.post('/verify', authenticate, async (req, res) => {
+  const orderId = req.body?.razorpay_order_id;
+  const paymentId = req.body?.razorpay_payment_id;
+  const signature = req.body?.razorpay_signature;
+  if (
+    typeof orderId !== 'string'
+    || orderId.length > 100
+    || typeof paymentId !== 'string'
+    || paymentId.length > 100
+    || typeof signature !== 'string'
+    || !/^[a-f\d]{64}$/i.test(signature)
+  ) {
+    return res.status(400).json({ message: 'Payment verification failed.' });
+  }
+
+  const orderRecord = findPaymentOrder(orderId);
+  if (!orderRecord || orderRecord.user_id !== req.userId) {
+    return res.status(404).json({ message: 'The payment order could not be found.' });
+  }
+
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  if (!keySecret) {
+    return res.status(503).json({ message: 'Razorpay is not configured. Check the backend payment keys.' });
+  }
+
+  const expectedSignature = createHmac('sha256', keySecret)
+    .update(`${orderId}|${paymentId}`)
+    .digest();
+  const receivedSignature = Buffer.from(signature, 'hex');
+  if (
+    receivedSignature.length !== expectedSignature.length
+    || !timingSafeEqual(expectedSignature, receivedSignature)
+  ) {
+    return res.status(400).json({ message: 'Payment verification failed.' });
+  }
+
+  if (orderRecord.status === 'paid' && orderRecord.payment_id !== paymentId) {
+    return res.status(409).json({ message: 'This order has already been paid.' });
+  }
+
+  if (orderRecord.status !== 'paid') {
+    const razorpayConfig = getRazorpay();
+    if (!razorpayConfig) {
+      return res.status(503).json({ message: 'Razorpay is not configured. Check the backend payment keys.' });
+    }
+
+    try {
+      let payment = await razorpayConfig.client.payments.fetch(paymentId);
+      if (
+        payment.order_id !== orderId
+        || payment.amount !== orderRecord.amount_paise
+        || payment.currency !== orderRecord.currency
+      ) {
+        return res.status(400).json({ message: 'The payment details do not match this order.' });
+      }
+
+      if (payment.status === 'authorized') {
+        payment = await razorpayConfig.client.payments.capture(
+          paymentId,
+          orderRecord.amount_paise,
+          orderRecord.currency,
+        );
+      }
+      if (payment.status !== 'captured') {
+        return res.status(409).json({ message: 'Payment has not been captured. Please try again.' });
+      }
+
+      markPaymentOrderPaid(orderId, paymentId);
+    } catch (error) {
+      console.error('Razorpay payment verification failed:', error.code || error.name);
+      return res.status(502).json({ message: 'Could not confirm the payment yet. Please retry verification.' });
+    }
+  }
+
+  if (!orderRecord.email_sent) {
+    try {
+      await sendOrderConfirmation(req.user.email, {
+        ...JSON.parse(orderRecord.order_data),
+        orderId,
+        createdAt: new Date().toISOString(),
+      });
+      markPaymentOrderEmailSent(orderId);
+    } catch (error) {
+      console.error('Paid order confirmation email delivery failed:', error.name);
+      return res.json({
+        success: true,
+        emailSent: false,
+        message: 'Payment received, but the confirmation email could not be sent. Please contact the store.',
+        orderId,
+      });
+    }
   }
 
   return res.json({
     success: true,
-    orderId: order.orderId,
-    createdAt: createdAt.toISOString(),
+    emailSent: true,
     email: req.user.email,
-  });
-});
-
-router.post('/create-order', async (req, res) => {
-  const { amount, currency = 'INR', receipt = 'order_rcptid_11' } = req.body;
-
-  if (!amount) {
-    return res.status(400).json({ message: 'Amount is required' });
-  }
-
-  try {
-    const order = await razorpay.orders.create({
-      amount: Number(amount) * 100,
-      currency,
-      receipt,
-    });
-
-    res.json({
-      success: true,
-      order,
-      keyId: process.env.RAZORPAY_KEY_ID || 'rzp_test_1234567890',
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: 'Razorpay order creation failed',
-      error: error.message,
-    });
-  }
-});
-
-router.post('/verify', async (req, res) => {
-  const { paymentId, orderId, signature, email, amount, products, address } = req.body;
-
-  if (!paymentId || !orderId || !signature) {
-    return res.status(400).json({ message: 'Payment verification failed' });
-  }
-
-  const emailSent = await sendOrderEmail({
-    email: email || 'demo@example.com',
     orderId,
-    amount,
-    products: products || [],
-    address: address || 'Demo Address',
-  });
-
-  res.json({
-    success: true,
-    message: 'Payment verified successfully',
-    emailSent,
-    orderId,
-    paymentId,
   });
 });
 

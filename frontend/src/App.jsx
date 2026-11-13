@@ -5,7 +5,7 @@ import {
   getProducts,
   loginUser,
   loginWithGoogle,
-  placeDemoOrder,
+  createPaymentOrder,
   requestPasswordReset,
   resendAuthCode,
   resetPassword,
@@ -13,6 +13,7 @@ import {
   signupUser,
   updateProfile,
   verifyEmail,
+  verifyPayment,
 } from "./services/api";
 import "./App.css";
 import "./storefront.css";
@@ -27,6 +28,38 @@ const categories = [
 ];
 
 const addressFields = ["name", "phone", "street", "city", "state", "pincode"];
+let razorpayLoadPromise;
+
+function loadRazorpay() {
+  if (window.Razorpay) {
+    return Promise.resolve();
+  }
+  if (razorpayLoadPromise) {
+    return razorpayLoadPromise;
+  }
+
+  razorpayLoadPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.async = true;
+    script.dataset.razorpayCheckout = "true";
+    script.addEventListener("load", () => {
+      if (window.Razorpay) {
+        resolve();
+      } else {
+        razorpayLoadPromise = undefined;
+        reject(new Error("Razorpay checkout could not be loaded. Please try again."));
+      }
+    }, { once: true });
+    script.addEventListener("error", () => {
+      razorpayLoadPromise = undefined;
+      script.remove();
+      reject(new Error("Razorpay checkout could not be loaded. Check your internet connection."));
+    }, { once: true });
+    document.body.appendChild(script);
+  });
+  return razorpayLoadPromise;
+}
 
 function getAddressForUser(user) {
   const savedAddress = user?.deliveryAddress || {};
@@ -680,18 +713,56 @@ function App() {
     setCheckoutError("");
     setIsPlacingOrder(true);
     try {
-      const order = await placeDemoOrder({
+      const { keyId, order } = await createPaymentOrder({
         items: cart.map(({ id, quantity, size }) => ({ id, quantity, size })),
         address,
       }, token);
-      setOrderEmailStatus(`Confirmation email sent to ${order.email}. This was a demo order; no payment was processed.`);
+      await loadRazorpay();
       setShowRazorpay(false);
-      setPaymentDone(true);
-      setCart([]);
-      setIsCheckout(false);
+      const checkout = new window.Razorpay({
+        key: keyId,
+        amount: order.amount,
+        currency: order.currency,
+        name: "DESIRE",
+        description: "Order payment",
+        order_id: order.id,
+        prefill: {
+          name: address.name,
+          email: currentUser.email,
+          contact: address.phone,
+        },
+        theme: { color: "#1d2d1f" },
+        handler: async (paymentResponse) => {
+          try {
+            const result = await verifyPayment(paymentResponse, token);
+            setOrderEmailStatus(result.emailSent
+              ? `Payment successful. Confirmation email sent to ${result.email}.`
+              : result.message);
+            setPaymentDone(true);
+            setCart([]);
+            setIsCheckout(false);
+          } catch (error) {
+            setCheckoutError(error.message);
+          } finally {
+            setIsPlacingOrder(false);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setIsPlacingOrder(false);
+            setCheckoutError("Payment window closed. You can try again when ready.");
+          },
+        },
+      });
+      checkout.on("payment.failed", (paymentResponse) => {
+        setIsPlacingOrder(false);
+        setCheckoutError(
+          paymentResponse.error?.description || "Payment failed. Please try again."
+        );
+      });
+      checkout.open();
     } catch (error) {
       setCheckoutError(error.message);
-    } finally {
       setIsPlacingOrder(false);
     }
   };
@@ -958,20 +1029,20 @@ function App() {
             {checkoutError && <p className="checkout-error" role="alert">{checkoutError}</p>}
 
             {!isEditingAddress && <div className="payment-box">
-              <h4>Demo payment</h4>
+              <h4>Secure payment</h4>
               <div className="summary-row">
                 <span>Bill Amount</span>
                 <strong>₹{finalTotal.toFixed(0)}</strong>
               </div>
 
-              <button className="pay-btn" onClick={handlePayment}>
-                Continue to demo order
+              <button className="pay-btn" onClick={handlePayment} disabled={isPlacingOrder}>
+                Continue to payment
               </button>
             </div>}
 
             {paymentDone && (
               <div className="success-box">
-                <h4>Demo order placed</h4>
+                <h4>Order confirmed</h4>
                 <p>{orderEmailStatus}</p>
               </div>
             )}
@@ -981,7 +1052,7 @@ function App() {
         {showRazorpay && (
           <div className="razorpay-modal">
             <div className="razorpay-card">
-              <h3>Demo Order Confirmation</h3>
+              <h3>Confirm your order</h3>
               <div className="payment-method-info">
                 <span>Order Amount</span>
                 <strong>₹{finalTotal.toFixed(0)}</strong>
@@ -997,10 +1068,10 @@ function App() {
                 <strong>{address.city || "Not provided"}</strong>
               </div>
 
-              <p>This demo does not charge you. The order email will go to {currentUser?.email}.</p>
+              <p>You’ll pay securely with Razorpay. Your order confirmation will be sent to {currentUser?.email}.</p>
               {checkoutError && <p className="checkout-error" role="alert">{checkoutError}</p>}
               <button className="razorpay-btn" onClick={confirmPayment} disabled={isPlacingOrder}>
-                {isPlacingOrder ? "Sending confirmation..." : "Place Demo Order"}
+                {isPlacingOrder ? "Opening secure checkout..." : `Pay ₹${finalTotal.toFixed(0)} with Razorpay`}
               </button>
               <button
                 className="secondary-action"
@@ -1126,11 +1197,11 @@ function App() {
                     {checkoutError && <p className="checkout-error" role="alert">{checkoutError}</p>}
                     {!isEditingAddress && <div className="drawer-summary">
                       <div className="summary-row total"><span>Payable</span><strong>₹{finalTotal.toFixed(0)}</strong></div>
-                      <button className="checkout-btn" onClick={handlePayment}>Continue to demo order</button>
+                      <button className="checkout-btn" onClick={handlePayment} disabled={isPlacingOrder}>Continue to payment</button>
                     </div>}
                   </div>
                 )}
-                {paymentDone && <div className="success-box"><strong>Demo order placed</strong><p>{orderEmailStatus}</p></div>}
+                {paymentDone && <div className="success-box"><strong>Order confirmed</strong><p>{orderEmailStatus}</p></div>}
               </>
             )}
           </aside>

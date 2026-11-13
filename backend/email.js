@@ -149,9 +149,9 @@ export async function sendOrderConfirmation(email, order) {
 
   await deliverEmail({
     to: email,
-    subject: `DESIRE demo order confirmation ${order.orderId}`,
+    subject: `DESIRE order confirmation ${order.orderId}`,
     text: [
-      'Your DESIRE demo order has been placed. No payment was processed.',
+      'Your DESIRE order has been paid and confirmed.',
       `Order ID: ${order.orderId}`,
       `Date and time: ${formattedDate} (IST)`,
       '',
@@ -163,8 +163,8 @@ export async function sendOrderConfirmation(email, order) {
       `Delivery address: ${address}`,
     ].join('\n'),
     html: `
-      <h2>DESIRE demo order confirmation</h2>
-      <p>Your demo order has been placed. <strong>No payment was processed or charged.</strong></p>
+      <h2>DESIRE order confirmation</h2>
+      <p>Your payment has been received and your order is confirmed.</p>
       <p><strong>Order ID:</strong> ${escapeHtml(order.orderId)}<br>
       <strong>Date and time:</strong> ${escapeHtml(formattedDate)} (IST)</p>
       <table cellpadding="8" cellspacing="0" border="1">
