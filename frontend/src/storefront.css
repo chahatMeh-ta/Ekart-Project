@@ -192,6 +192,27 @@ body { background: var(--canvas); color: var(--ink); }
 .profile-form { margin-top: 20px; }
 .profile-form .secondary-action { margin-top: 0; background: #fff; color: var(--brand); }
 .account-content .checkout-btn { margin-top: 18px; }
+.order-history-button { width: 100%; margin-top: 10px; }
+.order-history { display: grid; gap: 12px; }
+.order-history > h3 { margin: 0 0 2px; }
+.order-history-back { justify-self: start; margin: 0; }
+.order-history-card { padding: 13px; border: 1px solid var(--line); border-radius: 4px; }
+.order-history-heading { display: flex; justify-content: space-between; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.order-history-heading > div { display: grid; gap: 5px; min-width: 0; }
+.order-history-heading strong { overflow-wrap: anywhere; font-size: 11px; }
+.order-history-heading span { color: var(--muted); font-size: 10px; }
+.order-history-heading .order-status { align-self: flex-start; padding: 4px 7px; border-radius: 3px; background: #e8f3e8; color: #26734d; text-transform: capitalize; }
+.order-history-items { display: grid; }
+.order-history-item { display: grid; grid-template-columns: 58px minmax(0, 1fr) auto; align-items: start; gap: 9px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.order-history-item img { width: 58px; height: 68px; border-radius: 3px; object-fit: cover; }
+.order-history-item > strong { white-space: nowrap; font-size: 11px; }
+.order-history-product { display: grid; gap: 5px; min-width: 0; }
+.order-history-product strong { font-size: 11px; }
+.order-history-product span, .order-history-product small { color: var(--muted); font-size: 10px; line-height: 1.45; }
+.order-history-product p { margin: 0; font-size: 10px; line-height: 1.45; }
+.order-history-total { display: grid; justify-items: end; gap: 4px; padding-top: 10px; font-size: 11px; }
+.order-history-total span { color: var(--muted); }
+.order-history-address { padding-top: 8px; border-top: 1px solid var(--line); line-height: 1.5 !important; }
 
 @media (min-width: 1400px) {
   .product-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }

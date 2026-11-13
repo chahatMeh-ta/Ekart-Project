@@ -4,12 +4,13 @@ import Razorpay from 'razorpay';
 import { authenticate } from './auth.js';
 import {
   createPaymentOrderRecord,
+  findPaidPaymentOrdersByUserId,
   findPaymentOrder,
   markPaymentOrderEmailSent,
   markPaymentOrderPaid,
 } from '../database.js';
 import { sendOrderConfirmation } from '../email.js';
-import { findProductById } from './products.js';
+import { findProductById, findProductByName } from './products.js';
 
 const router = express.Router();
 const addressFields = ['name', 'phone', 'street', 'city', 'state', 'pincode'];
@@ -61,10 +62,22 @@ function getOrderDetails(body) {
     }
 
     orderItems.push({
+      id: product.id,
       name: product.name,
+      category: product.category,
       type: product.type,
+      image: product.image,
+      description: product.description,
+      oldPrice: product.oldPrice,
+      discount: product.discount,
       color: product.color,
       fabric: product.fabric,
+      style: product.style,
+      pattern: product.pattern,
+      occasion: product.occasion,
+      sizes: product.sizes || [],
+      features: product.features || [],
+      tags: product.tags || [],
       size,
       quantity,
       price: product.price,
@@ -89,6 +102,17 @@ function getOrderDetails(body) {
     amountPaise,
   };
 }
+
+router.get('/history', authenticate, (req, res) => {
+  const orders = findPaidPaymentOrdersByUserId(req.userId).map((order) => ({
+    ...order,
+    items: order.items.map((item) => {
+      const product = findProductByName(item.name);
+      return product ? { ...product, ...item, image: item.image || product.image } : item;
+    }),
+  }));
+  return res.json({ orders });
+});
 
 router.post('/create-order', authenticate, async (req, res) => {
   const details = getOrderDetails(req.body);

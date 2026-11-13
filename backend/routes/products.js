@@ -860,6 +860,10 @@ export function findProductById(id) {
   return products.find((product) => product.id === id) || null;
 }
 
+export function findProductByName(name) {
+  return products.find((product) => product.name === name) || null;
+}
+
 const searchStopWords = new Set(['a', 'an', 'and', 'for', 'in', 'of', 'the', 'to', 'with']);
 
 function tokenize(value) {

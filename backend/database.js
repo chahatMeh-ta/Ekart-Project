@@ -205,6 +205,20 @@ export function findPaymentOrder(orderId) {
   return database.prepare('SELECT * FROM payment_orders WHERE order_id = ?').get(orderId) || null;
 }
 
+export function findPaidPaymentOrdersByUserId(userId) {
+  return database.prepare(`
+    SELECT order_id, order_data, created_at
+    FROM payment_orders
+    WHERE user_id = ? AND status = 'paid'
+    ORDER BY created_at DESC, rowid DESC
+  `).all(userId).map(({ order_id, order_data, created_at }) => ({
+    ...JSON.parse(order_data),
+    orderId: order_id,
+    status: 'paid',
+    createdAt: created_at,
+  }));
+}
+
 export function markPaymentOrderPaid(orderId, paymentId) {
   return database.prepare(`
     UPDATE payment_orders

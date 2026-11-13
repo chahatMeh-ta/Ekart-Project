@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Eye, EyeOff, Heart, Mic, Search, ShoppingBag, UserRound, X } from "lucide-react";
 import {
   getCurrentUser,
+  getOrderHistory,
   getProducts,
   loginUser,
   loginWithGoogle,
@@ -149,6 +150,10 @@ function App() {
   const [recentSearches, setRecentSearches] = useState(["kurti", "shirt", "saree"]);
   const [cart, setCart] = useState([]);
   const [activePanel, setActivePanel] = useState("");
+  const [accountView, setAccountView] = useState("profile");
+  const [orderHistory, setOrderHistory] = useState([]);
+  const [isLoadingOrderHistory, setIsLoadingOrderHistory] = useState(false);
+  const [orderHistoryError, setOrderHistoryError] = useState("");
   const [wishlist, setWishlist] = useState(() => readStoredValue("shopWishlist", []));
   const [currentUser, setCurrentUser] = useState(() => {
     const token = readStoredValue("shopToken", "");
@@ -227,6 +232,7 @@ function App() {
             const result = await loginWithGoogle({ credential, rememberMe });
             writeAuthSession(result.user, result.token, rememberMe);
             setCurrentUser(result.user);
+            setAccountView("profile");
             setAddress(getAddressForUser(result.user));
             setIsEditingAddress(!hasCompleteAddress(result.user.deliveryAddress));
             setShowAuth(false);
@@ -449,6 +455,7 @@ function App() {
   const finishSignIn = (result, shouldRemember = rememberMe) => {
     writeAuthSession(result.user, result.token, shouldRemember);
     setCurrentUser(result.user);
+    setAccountView("profile");
     setAddress(getAddressForUser(result.user));
     setIsEditingAddress(!hasCompleteAddress(result.user.deliveryAddress));
     setShowAuth(false);
@@ -623,6 +630,26 @@ function App() {
     setCheckoutError("");
     setIsCheckout(true);
     setActivePanel("cart");
+  };
+
+  const openOrderHistory = async () => {
+    setAccountView("history");
+    setOrderHistory([]);
+    setOrderHistoryError("");
+    const token = readStoredValue("shopToken", "");
+    if (typeof token !== "string" || !token) {
+      setOrderHistoryError("Your sign-in session has expired. Please sign in again.");
+      return;
+    }
+
+    setIsLoadingOrderHistory(true);
+    try {
+      setOrderHistory(await getOrderHistory(token));
+    } catch (error) {
+      setOrderHistoryError(error.message);
+    } finally {
+      setIsLoadingOrderHistory(false);
+    }
   };
 
   const handleSaveAddress = async () => {
@@ -923,7 +950,14 @@ function App() {
         </form>
 
         <div className="header-actions">
-          <button className="header-action" onClick={() => currentUser ? setActivePanel("account") : setShowAuth(true)} title={currentUser ? `${currentUser.name} account` : "Account"} aria-label={currentUser ? `${currentUser.name} account` : "Account"}>
+          <button className="header-action" onClick={() => {
+            if (currentUser) {
+              setAccountView("profile");
+              setActivePanel("account");
+            } else {
+              setShowAuth(true);
+            }
+          }} title={currentUser ? `${currentUser.name} account` : "Account"} aria-label={currentUser ? `${currentUser.name} account` : "Account"}>
             {currentUser?.name ? <span className="account-initial">{currentUser.name.trim().charAt(0).toUpperCase()}</span> : <UserRound size={21} />}
           </button>
           <button className="header-action" onClick={() => setActivePanel("wishlist")} title="Wishlist" aria-label="Wishlist">
@@ -1130,38 +1164,110 @@ function App() {
             {activePanel === "account" && (
               currentUser ? (
                 <div className="account-content">
-                  <div className="account-avatar"><UserRound size={28} /></div>
-                  <h3>{currentUser.name}</h3>
-                  <p>{currentUser.email}</p>
-                  {currentUser.mobile && <p>{currentUser.mobile}</p>}
-                  {profileSuccess && <p className="auth-notice" role="status">{profileSuccess}</p>}
-                  {!isEditingProfile ? (
-                    <>
-                      <button className="checkout-btn" onClick={() => { setProfileError(""); setProfileSuccess(""); setIsEditingProfile(true); }}>
-                        Edit profile
-                      </button>
-                      <button className="secondary-action" onClick={() => {
-                    clearAuthSession();
-                    setCurrentUser(null);
-                    setAddress(getAddressForUser(null));
-                    setIsEditingAddress(true);
-                    setIsEditingProfile(false);
-                    setIsCheckout(false);
-                    setCheckoutError("");
-                    setActivePanel("");
-                  }}>Sign out</button>
-                    </>
+                  {accountView === "history" ? (
+                    <section className="order-history">
+                      <button className="secondary-action order-history-back" onClick={() => setAccountView("profile")}>Back to account</button>
+                      <h3>Order history</h3>
+                      {isLoadingOrderHistory && <p>Loading your orders...</p>}
+                      {orderHistoryError && <p className="checkout-error" role="alert">{orderHistoryError}</p>}
+                      {!isLoadingOrderHistory && !orderHistoryError && orderHistory.length === 0 && (
+                        <p>You haven't placed any orders yet.</p>
+                      )}
+                      {orderHistory.map((order) => (
+                        <article className="order-history-card" key={order.orderId}>
+                          <div className="order-history-heading">
+                            <div>
+                              <strong>Order {order.orderId}</strong>
+                              <span>{new Date(`${order.createdAt.replace(" ", "T")}Z`).toLocaleString()}</span>
+                            </div>
+                            <span className="order-status">{order.status}</span>
+                          </div>
+                          <div className="order-history-items">
+                            {order.items.map((item, index) => {
+                              const details = [
+                                item.category,
+                                item.type,
+                                item.size && `Size: ${item.size}`,
+                                item.color,
+                                item.fabric,
+                                item.style,
+                                item.pattern,
+                                item.occasion,
+                              ].filter(Boolean);
+                              return (
+                                <div className="order-history-item" key={`${item.id}-${index}`}>
+                                  <img src={item.image} alt={item.name} />
+                                  <div className="order-history-product">
+                                    <strong>{item.name}</strong>
+                                    <span>{details.join(" · ")}</span>
+                                    {item.description && <p>{item.description}</p>}
+                                    {item.features?.length > 0 && <small>{item.features.join(" · ")}</small>}
+                                    <span>₹{item.price} × {item.quantity}</span>
+                                    {item.oldPrice && <small>Was ₹{item.oldPrice}{item.discount ? ` · ${item.discount}% off` : ""}</small>}
+                                  </div>
+                                  <strong>₹{item.price * item.quantity}</strong>
+                                </div>
+                              );
+                            })}
+                          </div>
+                          <div className="order-history-total">
+                            <span>Subtotal ₹{order.subtotal}</span>
+                            {order.discount > 0 && <span>Discount −₹{order.discount}</span>}
+                            <strong>Total ₹{order.total}</strong>
+                          </div>
+                          <p className="order-history-address">
+                            Delivery address: {[
+                              order.address.name,
+                              order.address.street,
+                              order.address.city,
+                              order.address.state,
+                              order.address.pincode,
+                            ].filter(Boolean).join(", ")}
+                          </p>
+                        </article>
+                      ))}
+                    </section>
                   ) : (
-                    <form className="auth-form profile-form" onSubmit={handleProfileSubmit}>
-                      <input name="name" type="text" defaultValue={currentUser.name} minLength="2" maxLength="100" placeholder="Full name" required />
-                      <input name="mobile" type="tel" defaultValue={currentUser.mobile || ""} pattern="\+?[0-9\s()-]{7,20}" placeholder="Mobile number" required />
-                      {currentUser.hasPassword && <input name="currentPassword" type="password" placeholder="Current password (to change password)" />}
-                      <input name="newPassword" type="password" minLength="8" maxLength="72" pattern="(?=.*[A-Za-z])(?=.*\d).{8,}" placeholder="New password (optional)" />
-                      <input name="confirmPassword" type="password" minLength="8" maxLength="72" placeholder="Confirm new password" />
-                      {profileError && <p className="auth-error" role="alert">{profileError}</p>}
-                      <button type="submit" disabled={isSavingProfile}>{isSavingProfile ? "Saving..." : "Save profile"}</button>
-                      <button type="button" className="secondary-action" onClick={() => { setIsEditingProfile(false); setProfileError(""); }}>Cancel</button>
-                    </form>
+                    <>
+                      <div className="account-avatar"><UserRound size={28} /></div>
+                      <h3>{currentUser.name}</h3>
+                      <p>{currentUser.email}</p>
+                      {currentUser.mobile && <p>{currentUser.mobile}</p>}
+                      {profileSuccess && <p className="auth-notice" role="status">{profileSuccess}</p>}
+                      {!isEditingProfile ? (
+                        <>
+                          <button className="checkout-btn" onClick={() => { setProfileError(""); setProfileSuccess(""); setIsEditingProfile(true); }}>
+                            Edit profile
+                          </button>
+                          <button className="secondary-action order-history-button" onClick={openOrderHistory}>
+                            Order history
+                          </button>
+                          <button className="secondary-action" onClick={() => {
+                            clearAuthSession();
+                            setCurrentUser(null);
+                            setAccountView("profile");
+                            setOrderHistory([]);
+                            setAddress(getAddressForUser(null));
+                            setIsEditingAddress(true);
+                            setIsEditingProfile(false);
+                            setIsCheckout(false);
+                            setCheckoutError("");
+                            setActivePanel("");
+                          }}>Sign out</button>
+                        </>
+                      ) : (
+                        <form className="auth-form profile-form" onSubmit={handleProfileSubmit}>
+                          <input name="name" type="text" defaultValue={currentUser.name} minLength="2" maxLength="100" placeholder="Full name" required />
+                          <input name="mobile" type="tel" defaultValue={currentUser.mobile || ""} pattern="\+?[0-9\s()-]{7,20}" placeholder="Mobile number" required />
+                          {currentUser.hasPassword && <input name="currentPassword" type="password" placeholder="Current password (to change password)" />}
+                          <input name="newPassword" type="password" minLength="8" maxLength="72" pattern="(?=.*[A-Za-z])(?=.*\d).{8,}" placeholder="New password (optional)" />
+                          <input name="confirmPassword" type="password" minLength="8" maxLength="72" placeholder="Confirm new password" />
+                          {profileError && <p className="auth-error" role="alert">{profileError}</p>}
+                          <button type="submit" disabled={isSavingProfile}>{isSavingProfile ? "Saving..." : "Save profile"}</button>
+                          <button type="button" className="secondary-action" onClick={() => { setIsEditingProfile(false); setProfileError(""); }}>Cancel</button>
+                        </form>
+                      )}
+                    </>
                   )}
                 </div>
               ) : (

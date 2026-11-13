@@ -160,3 +160,18 @@ export async function verifyPayment(payload, token) {
 
   return data;
 }
+
+export async function getOrderHistory(token) {
+  const response = await fetch(`${API_BASE}/payments/history`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const data = await response.json();
+
+  if (!response.ok) {
+    const error = new Error(data.message || "Could not load your order history.");
+    error.status = response.status;
+    throw error;
+  }
+
+  return data.orders;
+}
