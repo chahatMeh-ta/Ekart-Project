@@ -920,7 +920,7 @@ router.get('/', (req, res) => {
     const productTokens = tokenize(searchableText);
     const aliasTokens = tokenize((product.searchAliases || []).join(' '));
     const tokenScores = queryTokens.map((token) => {
-      if (token === 'cream') return aliasTokens.includes(token) ? 5 : 0;
+      if (token === 'cream') return aliasTokens.includes(token) || productTokens.includes(token) ? 5 : 0;
       if (productTokens.includes(token)) return 5;
       if (productTokens.some((productToken) => productToken.startsWith(token) || token.startsWith(productToken))) {
         return 2;
