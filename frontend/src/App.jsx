@@ -273,8 +273,7 @@ function App() {
     const loadProducts = async () => {
       try {
         setLoadingProducts(true);
-        const apiCategory = selectedCategory === "Home Decor" ? "Home" : selectedCategory;
-        const data = await getProducts(apiCategory, submittedSearch);
+        const data = await getProducts(selectedCategory, submittedSearch);
         setProducts(data);
       } catch (error) {
         console.error(error);
@@ -828,6 +827,14 @@ function App() {
     </section>
   );
 
+  const productSpecifications = selectedProduct ? [
+    ["Color", selectedProduct.color],
+    ["Fabric", selectedProduct.fabric],
+    ["Style", selectedProduct.style],
+    ["Design / work", selectedProduct.pattern],
+    ["Occasion", selectedProduct.occasion],
+  ].filter(([, value]) => value) : [];
+
   const productCard = (product) => (
     <article key={product.id} className="product-card">
       <button
@@ -1230,13 +1237,13 @@ function App() {
                 {selectedProduct.oldPrice && <del>₹{selectedProduct.oldPrice}</del>}
                 {selectedProduct.discount > 0 && <span className="discount-badge">{selectedProduct.discount}% OFF</span>}
               </div>
-              <dl className="product-detail-specs">
-                <div><dt>Color</dt><dd>{selectedProduct.color || "Not specified"}</dd></div>
-                <div><dt>Fabric</dt><dd>{selectedProduct.fabric || "Not specified"}</dd></div>
-                <div><dt>Style</dt><dd>{selectedProduct.style || "Not specified"}</dd></div>
-                <div><dt>Design / work</dt><dd>{selectedProduct.pattern || "Not specified"}</dd></div>
-                <div><dt>Occasion</dt><dd>{selectedProduct.occasion || "Not specified"}</dd></div>
-              </dl>
+              {productSpecifications.length > 0 && (
+                <dl className="product-detail-specs">
+                  {productSpecifications.map(([label, value]) => (
+                    <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+                  ))}
+                </dl>
+              )}
               {selectedProduct.sizes?.length > 0 && (
                 <div className="product-size-selector">
                   <div className="product-size-heading">
