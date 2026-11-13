@@ -164,6 +164,7 @@ function App() {
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
   const [orderEmailStatus, setOrderEmailStatus] = useState("");
   const [products, setProducts] = useState([]);
+  const [searchedProducts, setSearchedProducts] = useState([]);
   const [selectedProduct, setSelectedProduct] = useState(null);
   const [selectedSize, setSelectedSize] = useState("");
   const [sizeError, setSizeError] = useState("");
@@ -270,19 +271,32 @@ function App() {
   }, [showAuth, authView, googleClientId, rememberMe]);
 
   useEffect(() => {
+    let cancelled = false;
+
     const loadProducts = async () => {
       try {
         setLoadingProducts(true);
         const data = await getProducts(selectedCategory, submittedSearch);
+        if (cancelled) return;
+
         setProducts(data);
+        if (submittedSearch && data.length > 0) {
+          setSearchedProducts((previous) => {
+            const newProductIds = new Set(data.map((product) => product.id));
+            return [...data, ...previous.filter((product) => !newProductIds.has(product.id))];
+          });
+        }
       } catch (error) {
-        console.error(error);
+        if (!cancelled) console.error(error);
       } finally {
-        setLoadingProducts(false);
+        if (!cancelled) setLoadingProducts(false);
       }
     };
 
     loadProducts();
+    return () => {
+      cancelled = true;
+    };
   }, [selectedCategory, submittedSearch]);
 
   const submitSearch = (value) => {
@@ -330,7 +344,12 @@ function App() {
     recognition.start();
   };
 
-  const filteredProducts = products;
+  const filteredProducts = submittedSearch
+    ? products
+    : [
+      ...searchedProducts.filter((product) => selectedCategory === "All" || product.category === selectedCategory),
+      ...products.filter((product) => !searchedProducts.some((searchedProduct) => searchedProduct.id === product.id)),
+    ];
 
   const toggleWishlist = (product) => {
     setWishlist((current) => {
@@ -886,7 +905,12 @@ function App() {
           <input
             type="text"
             value={searchTerm}
-            onChange={(event) => { setSearchTerm(event.target.value); setSearchError(""); }}
+            onChange={(event) => {
+              const value = event.target.value;
+              setSearchTerm(value);
+              setSearchError("");
+              if (!value.trim()) setSubmittedSearch("");
+            }}
             placeholder="Search kurtas, skincare, home..."
             aria-label="Search products"
           />
