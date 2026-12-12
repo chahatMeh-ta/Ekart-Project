@@ -14,6 +14,7 @@ import {
   signupUser,
   updateProfile,
   verifyEmail,
+  verifyLogin,
   verifyPayment,
 } from "./services/api";
 import "./App.css";
@@ -239,14 +240,9 @@ function App() {
           setIsAuthBusy(true);
           try {
             const result = await loginWithGoogle({ credential, rememberMe });
-            writeAuthSession(result.user, result.token, rememberMe);
-            setCurrentUser(result.user);
-            setWishlist(readWishlistForUser(result.user));
-            setAccountView("profile");
-            setAddress(getAddressForUser(result.user));
-            setIsEditingAddress(!hasCompleteAddress(result.user.deliveryAddress));
-            setShowAuth(false);
-            setActivePanel("account");
+            setPendingAuthEmail(result.email);
+            setAuthView("verify-login");
+            setAuthNotice(result.message);
           } catch (error) {
             setAuthError(error.message);
           } finally {
@@ -320,6 +316,7 @@ function App() {
     setSubmittedSearch(trimmed);
     if (!trimmed) return;
 
+    setSelectedCategory("All");
     setRecentSearches((prev) => {
       const updated = [trimmed.toLowerCase(), ...prev.filter((item) => item !== trimmed.toLowerCase())];
       return updated.slice(0, 6);
@@ -505,7 +502,9 @@ function App() {
 
       if (isLogin) {
         const result = await loginUser(payload);
-        finishSignIn(result);
+        setPendingAuthEmail(result.email);
+        setAuthView("verify-login");
+        setAuthNotice(result.message);
       } else {
         const result = await signupUser(payload);
         setPendingAuthEmail(result.email);
@@ -527,6 +526,26 @@ function App() {
     try {
       const formData = new FormData(event.target);
       const result = await verifyEmail({
+        email: pendingAuthEmail,
+        code: formData.get("code"),
+        rememberMe,
+      });
+      finishSignIn(result);
+    } catch (error) {
+      setAuthError(error.message);
+    } finally {
+      setIsAuthBusy(false);
+    }
+  };
+
+  const handleVerifyLogin = async (event) => {
+    event.preventDefault();
+    setAuthError("");
+    setAuthNotice("");
+    setIsAuthBusy(true);
+    try {
+      const formData = new FormData(event.target);
+      const result = await verifyLogin({
         email: pendingAuthEmail,
         code: formData.get("code"),
         rememberMe,
@@ -639,8 +658,16 @@ function App() {
 
   const handleCheckout = () => {
     setCheckoutError("");
+    setPaymentDone(false);
+    setOrderEmailStatus("");
     setIsCheckout(true);
     setActivePanel("cart");
+  };
+
+  const closePanel = () => {
+    setActivePanel("");
+    setPaymentDone(false);
+    setOrderEmailStatus("");
   };
 
   const openOrderHistory = async () => {
@@ -707,6 +734,8 @@ function App() {
 
     setCart([{ ...product, ...(selectedSize ? { size: selectedSize } : {}), quantity: 1 }]);
     setIsCheckout(true);
+    setPaymentDone(false);
+    setOrderEmailStatus("");
     setActivePanel("cart");
     closeProductDetails();
   };
@@ -797,6 +826,7 @@ function App() {
             setPaymentDone(true);
             setCart([]);
             setIsCheckout(false);
+            setCheckoutError("");
           } catch (error) {
             setCheckoutError(error.message);
           } finally {
@@ -974,7 +1004,11 @@ function App() {
           <button className="header-action" onClick={() => setActivePanel("wishlist")} title="Wishlist" aria-label="Wishlist">
             <Heart size={20} />
           </button>
-          <button className="header-action cart-action" onClick={() => setActivePanel("cart")} title="Cart" aria-label={`Cart, ${cartCount} items`}>
+          <button className="header-action cart-action" onClick={() => {
+            setPaymentDone(false);
+            setOrderEmailStatus("");
+            setActivePanel("cart");
+          }} title="Cart" aria-label={`Cart, ${cartCount} items`}>
             <ShoppingBag size={20} />
             <b>{cartCount}</b>
           </button>
@@ -1144,7 +1178,7 @@ function App() {
                 <strong>{address.city || "Not provided"}</strong>
               </div>
 
-              <p>You’ll pay securely with Razorpay. Your order confirmation will be sent to {currentUser?.email}.</p>
+              <p>You’ll pay securely with Razorpay. Your order confirmation will be sent to your DESIRE account email: {currentUser?.email}.</p>
               {checkoutError && <p className="checkout-error" role="alert">{checkoutError}</p>}
               <button className="razorpay-btn" onClick={confirmPayment} disabled={isPlacingOrder}>
                 {isPlacingOrder ? "Opening secure checkout..." : `Pay ₹${finalTotal.toFixed(0)} with Razorpay`}
@@ -1162,14 +1196,14 @@ function App() {
       </main>
 
       {activePanel && (
-        <div className="drawer-backdrop" onClick={() => setActivePanel("")}>
+        <div className="drawer-backdrop" onClick={closePanel}>
           <aside className="side-drawer" onClick={(event) => event.stopPropagation()}>
             <div className="drawer-heading">
               <div>
                 <span className="section-kicker">DESIRE STORE</span>
                 <h2>{activePanel === "cart" ? (isCheckout ? "Checkout" : "Your bag") : activePanel === "wishlist" ? "Wishlist" : "Your account"}</h2>
               </div>
-              <button className="icon-button drawer-close" onClick={() => setActivePanel("")} aria-label="Close panel"><X size={20} /></button>
+              <button className="icon-button drawer-close" onClick={closePanel} aria-label="Close panel"><X size={20} /></button>
             </div>
 
             {activePanel === "account" && (
@@ -1438,7 +1472,7 @@ function App() {
             </button>
 
             <h2 id="auth-modal-title" className="auth-heading">
-              {authView === "verify-email" ? "Verify your email" : authView === "reset-password" ? "Reset password" : authView === "forgot-password" ? "Forgot password" : "Welcome to DESIRE"}
+              {authView === "verify-email" ? "Verify your email" : authView === "verify-login" ? "Verify your login" : authView === "reset-password" ? "Reset password" : authView === "forgot-password" ? "Forgot password" : "Welcome to DESIRE"}
             </h2>
             {authView === "form" && (
               <>
@@ -1518,6 +1552,18 @@ function App() {
                 <button type="submit" disabled={isAuthBusy}>{isAuthBusy ? "Verifying..." : "Verify email"}</button>
                 <button type="button" className="auth-link" onClick={() => handleResendAuthCode("signup")} disabled={isAuthBusy}>Resend code</button>
                 <button type="button" className="auth-link" onClick={() => { setAuthView("form"); setIsLogin(false); setAuthError(""); setAuthNotice(""); }}>Back to sign up</button>
+              </form>
+            )}
+
+            {authView === "verify-login" && (
+              <form className="auth-form" onSubmit={handleVerifyLogin}>
+                <p className="auth-description">Enter the 6-digit sign-in code sent to <strong>{pendingAuthEmail}</strong>. It expires in 10 minutes.</p>
+                <input name="code" inputMode="numeric" pattern="[0-9]{6}" maxLength="6" placeholder="6-digit sign-in code" autoComplete="one-time-code" required />
+                {authError && <p className="auth-error" role="alert">{authError}</p>}
+                {authNotice && <p className="auth-notice" role="status">{authNotice}</p>}
+                <button type="submit" disabled={isAuthBusy}>{isAuthBusy ? "Verifying..." : "Verify and sign in"}</button>
+                <button type="button" className="auth-link" onClick={() => handleResendAuthCode("login")} disabled={isAuthBusy}>Resend code</button>
+                <button type="button" className="auth-link" onClick={() => { setAuthView("form"); setIsLogin(true); setAuthError(""); setAuthNotice(""); }}>Back to login</button>
               </form>
             )}
 

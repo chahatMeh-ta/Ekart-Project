@@ -76,11 +76,16 @@ async function deliverEmail(message) {
 
 export async function sendAuthCode(email, code, purpose) {
   const verification = purpose === 'signup';
+  const login = purpose === 'login';
+  const codePurpose = verification ? 'email verification' : login ? 'sign-in' : 'password reset';
+  const subject = verification
+    ? 'Verify your DESIRE account'
+    : login ? 'Your DESIRE sign-in code' : 'Reset your DESIRE password';
   await deliverEmail({
     to: email,
-    subject: verification ? 'Verify your DESIRE account' : 'Reset your DESIRE password',
-    text: `Your ${verification ? 'email verification' : 'password reset'} code is ${code}. It expires in 10 minutes. If you did not request this, you can ignore this email.`,
-    html: `<p>Your ${verification ? 'email verification' : 'password reset'} code is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:5px">${code}</p><p>This code expires in 10 minutes. If you did not request this, you can ignore this email.</p>`,
+    subject,
+    text: `Your ${codePurpose} code is ${code}. It expires in 10 minutes. If you did not request this, you can ignore this email.`,
+    html: `<p>Your ${codePurpose} code is:</p><p style="font-size:24px;font-weight:bold;letter-spacing:5px">${code}</p><p>This code expires in 10 minutes. If you did not request this, you can ignore this email.</p>`,
   });
 }
 

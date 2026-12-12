@@ -31,6 +31,10 @@ export async function verifyEmail(payload) {
   return postAuth("/verify-email", payload);
 }
 
+export async function verifyLogin(payload) {
+  return postAuth("/verify-login", payload);
+}
+
 export async function resendAuthCode(payload) {
   return postAuth("/resend-code", payload);
 }

@@ -865,13 +865,21 @@ export function findProductByName(name) {
 }
 
 const searchStopWords = new Set(['a', 'an', 'and', 'for', 'in', 'of', 'the', 'to', 'with']);
+const pantsSearchTerms = new Set(['pant', 'pants', 'jean', 'jeans', 'trouser', 'trousers']);
 
 function tokenize(value) {
-  const normalized = value.toLowerCase().replace(/\bt[\s-]?shirts?\b/g, 'tshirt');
+  const normalized = value.toLowerCase()
+    .replace(/\blip[\s-]?balms?\b/g, 'lip balm')
+    .replace(/\bbody[\s-]?scrubs?\b/g, 'body scrub')
+    .replace(/\bt[\s-]?shirts?\b/g, 'tshirt');
   const tokens = normalized
     .split(/[^a-z0-9]+/)
     .filter((token) => token.length > 1 && !searchStopWords.has(token));
-  return [...new Set(tokens.flatMap((token) => token === 'tshirt' ? ['tshirt', 'shirt'] : [token]))];
+  return [...new Set(tokens.flatMap((token) => {
+    if (pantsSearchTerms.has(token)) return ['pants-and-jeans'];
+    if (token === 'tshirt') return ['tshirt', 'shirt'];
+    return [token];
+  }))];
 }
 
 function shuffle(items) {
@@ -908,8 +916,8 @@ router.get('/', (req, res) => {
     ? categoryProducts.filter((product) => product.category === 'Home Decor')
     : queryTokens.length === 1 && ['top', 'tops'].includes(queryTokens[0])
       ? categoryProducts.filter((product) => (
-        ['Women', 'Men'].includes(product.category)
-        && tokenize([product.type, ...(product.tags || [])].join(' ')).includes('top')
+        product.category === 'Women'
+        && ['top', 'blouse'].includes(String(product.type || '').toLowerCase())
       ))
     : categoryProducts;
 
@@ -929,7 +937,18 @@ router.get('/', (req, res) => {
     const productTokens = tokenize(searchableText);
     const aliasTokens = tokenize((product.searchAliases || []).join(' '));
     const tokenScores = queryTokens.map((token) => {
-      if (token === 'cream') return aliasTokens.includes(token) || productTokens.includes(token) ? 5 : 0;
+      if (token === 'pants-and-jeans') {
+        const garmentTokens = tokenize([
+          product.name,
+          product.type,
+          ...(product.tags || []),
+        ].filter(Boolean).join(' '));
+        return garmentTokens.includes('pants-and-jeans') ? 5 : 0;
+      }
+      if (token === 'cream') {
+        const isCreamOnlySearch = queryTokens.length === 1;
+        return aliasTokens.includes(token) || (!isCreamOnlySearch && productTokens.includes(token)) ? 5 : 0;
+      }
       if (productTokens.includes(token)) return 5;
       if (productTokens.some((productToken) => productToken.startsWith(token) || token.startsWith(productToken))) {
         return 2;

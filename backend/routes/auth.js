@@ -183,7 +183,11 @@ router.post('/signup', async (req, res) => {
   try {
     const sent = await sendChallenge(email, 'signup', pendingSignup);
     if (!sent) {
-      return res.status(429).json({ message: 'Please wait one minute before requesting another code.' });
+      return res.status(202).json({
+        message: 'A verification code was recently sent. Check your inbox or wait before requesting another code.',
+        email,
+        requiresVerification: true,
+      });
     }
   } catch (error) {
     return res.status(503).json({ message: error.message });
@@ -239,13 +243,16 @@ router.post('/verify-email', async (req, res) => {
 router.post('/resend-code', async (req, res) => {
   const email = normalizeEmail(req.body?.email);
   const purpose = req.body?.purpose;
-  if (!emailPattern.test(email) || !['signup', 'password-reset'].includes(purpose)) {
+  if (!emailPattern.test(email) || !['signup', 'password-reset', 'login'].includes(purpose)) {
     return res.status(400).json({ message: 'Provide a valid email address and verification request.' });
   }
 
   const challenge = findAuthChallenge(email, purpose);
-  const user = purpose === 'password-reset' ? findUserByEmail(email) : null;
-  if (!challenge || (purpose === 'password-reset' && (!user || !user.email_verified))) {
+  const user = ['password-reset', 'login'].includes(purpose) ? findUserByEmail(email) : null;
+  if (
+    !challenge
+    || (['password-reset', 'login'].includes(purpose) && (!user || !user.email_verified))
+  ) {
     return res.status(404).json({ message: 'No pending verification was found. Start the request again.' });
   }
 
@@ -276,6 +283,33 @@ router.post('/login', async (req, res) => {
     return res.status(403).json({ message: 'Please verify your email before signing in.' });
   }
 
+  try {
+    const sent = await sendChallenge(email, 'login');
+    return res.status(202).json({
+      message: sent
+        ? 'A login verification code has been sent to your email.'
+        : 'A login verification code was recently sent. Check your inbox or wait before requesting another code.',
+      email,
+      requiresVerification: true,
+    });
+  } catch (error) {
+    return res.status(503).json({ message: error.message });
+  }
+});
+
+router.post('/verify-login', async (req, res) => {
+  const email = normalizeEmail(req.body?.email);
+  if (!emailPattern.test(email)) {
+    return res.status(400).json({ message: 'Enter a valid email address.' });
+  }
+
+  const challenge = verifyChallenge(email, 'login', req.body?.code);
+  const user = findUserByEmail(email);
+  if (!challenge || !user || !user.email_verified) {
+    return res.status(400).json({ message: 'The code is invalid or expired. Request a new code and try again.' });
+  }
+
+  deleteAuthChallenge(email, 'login');
   return res.json(sessionResponse(user, req.body?.rememberMe === true));
 });
 
@@ -371,7 +405,18 @@ router.post('/google', async (req, res) => {
     }
   }
 
-  return res.json(sessionResponse(user, req.body?.rememberMe === true));
+  try {
+    const sent = await sendChallenge(email, 'login');
+    return res.status(202).json({
+      message: sent
+        ? 'A login verification code has been sent to your email.'
+        : 'A login verification code was recently sent. Check your inbox or wait before requesting another code.',
+      email,
+      requiresVerification: true,
+    });
+  } catch (error) {
+    return res.status(503).json({ message: error.message });
+  }
 });
 
 router.put('/profile', authenticate, async (req, res) => {
