@@ -13,6 +13,8 @@ To enable Google sign-in, create a Google OAuth client ID for a Web application,
 
 Restart both development servers after changing environment settings. The frontend client ID is public; do not put a Google client secret in frontend configuration.
 
+For a hosted frontend, set `VITE_API_BASE_URL` to the backend API URL ending in `/api` (for example, `https://your-backend.example/api`). If it is unset, the frontend uses `http://localhost:5000/api` for local development. Keep backend secrets in the backend host's environment settings.
+
 ## Razorpay payments
 
 Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in `backend/.env`, then restart the backend. Use a matching pair of Razorpay test-mode keys while testing; live-mode payments can charge real money. Keep the secret key on the backend, do not share it, and never commit `.env`.
