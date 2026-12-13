@@ -158,6 +158,7 @@ function App() {
   const [submittedSearch, setSubmittedSearch] = useState("");
   const [recentSearches, setRecentSearches] = useState(["kurti", "shirt", "saree"]);
   const [cart, setCart] = useState([]);
+  const [buyNowItem, setBuyNowItem] = useState(null);
   const [activePanel, setActivePanel] = useState("");
   const [accountView, setAccountView] = useState("profile");
   const [orderHistory, setOrderHistory] = useState([]);
@@ -451,6 +452,15 @@ function App() {
     });
   };
 
+  const updateBuyNowItemSize = (id, currentSize, nextSize) => {
+    setBuyNowItem((item) => (
+      item?.id === id && (item.size || "") === currentSize
+        ? { ...item, size: nextSize }
+        : item
+    ));
+  };
+
+  const checkoutItems = buyNowItem ? [buyNowItem] : cart;
   const subtotal = cart.reduce(
     (sum, item) => sum + item.price * item.quantity,
     0
@@ -458,6 +468,12 @@ function App() {
 
   const discount = getDiscountedTotal(subtotal);
   const finalTotal = subtotal - discount;
+  const checkoutSubtotal = checkoutItems.reduce(
+    (sum, item) => sum + item.price * item.quantity,
+    0
+  );
+  const checkoutDiscount = getDiscountedTotal(checkoutSubtotal);
+  const checkoutTotal = checkoutSubtotal - checkoutDiscount;
 
   const finishSignIn = (result, shouldRemember = rememberMe) => {
     writeAuthSession(result.user, result.token, shouldRemember);
@@ -657,6 +673,7 @@ function App() {
   };
 
   const handleCheckout = () => {
+    setBuyNowItem(null);
     setCheckoutError("");
     setPaymentDone(false);
     setOrderEmailStatus("");
@@ -732,7 +749,7 @@ function App() {
   const handleBuyNow = (product, size) => {
     const selectedSize = size || (product.sizes?.length === 1 ? product.sizes[0] : "");
 
-    setCart([{ ...product, ...(selectedSize ? { size: selectedSize } : {}), quantity: 1 }]);
+    setBuyNowItem({ ...product, ...(selectedSize ? { size: selectedSize } : {}), quantity: 1 });
     setIsCheckout(true);
     setPaymentDone(false);
     setOrderEmailStatus("");
@@ -762,12 +779,12 @@ function App() {
       return;
     }
 
-    if (cart.length === 0) {
+    if (checkoutItems.length === 0) {
       setCheckoutError("Your cart is empty. Add a product before checkout.");
       return;
     }
 
-    if (cart.some((item) => item.sizes?.length && !item.size)) {
+    if (checkoutItems.some((item) => item.sizes?.length && !item.size)) {
       setCheckoutError("Please select a size for each clothing item before payment.");
       return;
     }
@@ -799,7 +816,7 @@ function App() {
     setIsPlacingOrder(true);
     try {
       const { keyId, order } = await createPaymentOrder({
-        items: cart.map(({ id, quantity, size }) => ({ id, quantity, size })),
+        items: checkoutItems.map(({ id, quantity, size }) => ({ id, quantity, size })),
         address,
       }, token);
       await loadRazorpay();
@@ -824,7 +841,10 @@ function App() {
               ? `Payment successful. Confirmation email sent to ${result.email}.`
               : result.message);
             setPaymentDone(true);
-            setCart([]);
+            if (!buyNowItem) {
+              setCart([]);
+            }
+            setBuyNowItem(null);
             setIsCheckout(false);
             setCheckoutError("");
           } catch (error) {
@@ -855,13 +875,13 @@ function App() {
 
   const cartCount = cart.reduce((total, item) => total + item.quantity, 0);
 
-  const renderCartSizeSelector = (item) => item.sizes?.length > 0 && (
+  const renderCartSizeSelector = (item, onSizeChange = updateCartItemSize) => item.sizes?.length > 0 && (
     <label className="cart-size-selector">
       <span>Size</span>
       <select
         aria-label={`Size for ${item.name}`}
         value={item.size || ""}
-        onChange={(event) => updateCartItemSize(item.id, item.size || "", event.target.value)}
+        onChange={(event) => onSizeChange(item.id, item.size || "", event.target.value)}
       >
         <option value="">Choose size</option>
         {item.sizes.map((size) => <option key={size} value={size}>{size}</option>)}
@@ -1005,6 +1025,8 @@ function App() {
             <Heart size={20} />
           </button>
           <button className="header-action cart-action" onClick={() => {
+            setBuyNowItem(null);
+            setIsCheckout(false);
             setPaymentDone(false);
             setOrderEmailStatus("");
             setActivePanel("cart");
@@ -1142,7 +1164,7 @@ function App() {
               <h4>Secure payment</h4>
               <div className="summary-row">
                 <span>Bill Amount</span>
-                <strong>₹{finalTotal.toFixed(0)}</strong>
+                <strong>₹{checkoutTotal.toFixed(0)}</strong>
               </div>
 
               <button className="pay-btn" onClick={handlePayment} disabled={isPlacingOrder}>
@@ -1165,7 +1187,7 @@ function App() {
               <h3>Confirm your order</h3>
               <div className="payment-method-info">
                 <span>Order Amount</span>
-                <strong>₹{finalTotal.toFixed(0)}</strong>
+                <strong>₹{checkoutTotal.toFixed(0)}</strong>
               </div>
 
               <div className="payment-method-info">
@@ -1181,7 +1203,7 @@ function App() {
               <p>You’ll pay securely with Razorpay. Your order confirmation will be sent to your DESIRE account email: {currentUser?.email}.</p>
               {checkoutError && <p className="checkout-error" role="alert">{checkoutError}</p>}
               <button className="razorpay-btn" onClick={confirmPayment} disabled={isPlacingOrder}>
-                {isPlacingOrder ? "Opening secure checkout..." : `Pay ₹${finalTotal.toFixed(0)} with Razorpay`}
+                {isPlacingOrder ? "Opening secure checkout..." : `Pay ₹${checkoutTotal.toFixed(0)} with Razorpay`}
               </button>
               <button
                 className="secondary-action"
@@ -1357,7 +1379,7 @@ function App() {
                   </div>
                 ))}
 
-                {cart.length > 0 && (
+                {cart.length > 0 && !buyNowItem && (
                   <div className="drawer-summary">
                     <div className="summary-row"><span>Subtotal</span><strong>₹{subtotal}</strong></div>
                     <div className="summary-row"><span>{discount > 0 ? "Bag discount (10%)" : "Bag discount"}</span><strong>-₹{discount.toFixed(0)}</strong></div>
@@ -1366,20 +1388,23 @@ function App() {
                   </div>
                 )}
 
-                {isCheckout && cart.length > 0 && (
+                {isCheckout && checkoutItems.length > 0 && (
                   <div className="checkout-content">
                     <div className="checkout-items">
-                      {cart.map((item) => (
+                      {checkoutItems.map((item) => (
                         <div className="checkout-item" key={`${item.id}-${item.size || ""}`}>
                           <div><strong>{item.name}</strong><span>₹{item.price}</span></div>
-                          {renderCartSizeSelector(item)}
+                          {renderCartSizeSelector(
+                            item,
+                            buyNowItem ? updateBuyNowItemSize : updateCartItemSize
+                          )}
                         </div>
                       ))}
                     </div>
                     {renderDeliveryAddress()}
                     {checkoutError && <p className="checkout-error" role="alert">{checkoutError}</p>}
                     {!isEditingAddress && <div className="drawer-summary">
-                      <div className="summary-row total"><span>Payable</span><strong>₹{finalTotal.toFixed(0)}</strong></div>
+                      <div className="summary-row total"><span>Payable</span><strong>₹{checkoutTotal.toFixed(0)}</strong></div>
                       <button className="checkout-btn" onClick={handlePayment} disabled={isPlacingOrder}>Continue to payment</button>
                     </div>}
                   </div>

@@ -3,7 +3,10 @@ if (!configuredApiBase) {
   throw new Error(`VITE_API_BASE_URL must be set for ${import.meta.env.MODE} mode.`);
 }
 
-const API_BASE = configuredApiBase.replace(/\/+$/, "");
+const normalizedApiBase = configuredApiBase.replace(/\/+$/, "");
+const API_BASE = normalizedApiBase.endsWith("/api")
+  ? normalizedApiBase
+  : `${normalizedApiBase}/api`;
 
 export async function getProducts(category = "All", query = "") {
   const url = new URL(`${API_BASE}/products`);

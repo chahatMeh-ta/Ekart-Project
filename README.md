@@ -13,9 +13,9 @@ To enable Google sign-in, create a Google OAuth client ID for a Web application,
 
 Restart both development servers after changing environment settings. The frontend client ID is public; do not put a Google client secret in frontend configuration.
 
-For local frontend development, `frontend/.env.development` points API calls to `http://localhost:5000/api`. Vite loads this file for `npm run dev`; the local file is git-ignored.
+For local frontend development, `frontend/.env.development` points API calls to `http://localhost:5000`. Vite loads this file for `npm run dev`; the API helper appends `/api`, and the local file is git-ignored.
 
-For production, set `VITE_API_BASE_URL` in the frontend host's production environment to the deployed backend API URL ending in `/api`, and set `VITE_GOOGLE_CLIENT_ID` there as well. Vite embeds these `VITE_` values into the frontend build, so redeploy after changing them. Do not put backend secrets in frontend environment variables. `frontend/.env.production.example` documents the required production variables without containing a provider-specific URL.
+For production, set `VITE_API_BASE_URL` in the frontend host's production environment to the deployed backend origin (without `/api`), and set `VITE_GOOGLE_CLIENT_ID` there as well. Vite embeds these `VITE_` values into the frontend build, so redeploy after changing them. Do not put backend secrets in frontend environment variables. `frontend/.env.production.example` documents the required production variables without containing a provider-specific URL. The local `frontend/.env.production` is git-ignored; fill it only after the backend has a public URL. Hosting platforms such as Vercel must also receive the production variables in their dashboard.
 
 ## Razorpay payments
 
