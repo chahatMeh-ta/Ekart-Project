@@ -1,4 +1,9 @@
-const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000/api";
+const configuredApiBase = import.meta.env.VITE_API_BASE_URL?.trim();
+if (!configuredApiBase) {
+  throw new Error(`VITE_API_BASE_URL must be set for ${import.meta.env.MODE} mode.`);
+}
+
+const API_BASE = configuredApiBase.replace(/\/+$/, "");
 
 export async function getProducts(category = "All", query = "") {
   const url = new URL(`${API_BASE}/products`);

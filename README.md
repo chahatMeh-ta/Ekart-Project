@@ -13,7 +13,9 @@ To enable Google sign-in, create a Google OAuth client ID for a Web application,
 
 Restart both development servers after changing environment settings. The frontend client ID is public; do not put a Google client secret in frontend configuration.
 
-For a hosted frontend, set `VITE_API_BASE_URL` to the backend API URL ending in `/api` (for example, `https://your-backend.example/api`). If it is unset, the frontend uses `http://localhost:5000/api` for local development. Keep backend secrets in the backend host's environment settings.
+For local frontend development, `frontend/.env.development` points API calls to `http://localhost:5000/api`. Vite loads this file for `npm run dev`; the local file is git-ignored.
+
+For production, set `VITE_API_BASE_URL` in the frontend host's production environment to the deployed backend API URL ending in `/api`, and set `VITE_GOOGLE_CLIENT_ID` there as well. Vite embeds these `VITE_` values into the frontend build, so redeploy after changing them. Do not put backend secrets in frontend environment variables. `frontend/.env.production.example` documents the required production variables without containing a provider-specific URL.
 
 ## Razorpay payments
 
