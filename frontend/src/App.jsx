@@ -107,6 +107,30 @@ function readWishlistForUser(user) {
   return readStoredValue(getWishlistStorageKey(user), []);
 }
 
+function restoreWishlistForUser(user) {
+  if (!user?.id) {
+    return readWishlistForUser(user);
+  }
+
+  const accountWishlist = readStoredValue(getWishlistStorageKey(user), null);
+  if (accountWishlist !== null) {
+    return Array.isArray(accountWishlist) ? accountWishlist : [];
+  }
+
+  const legacyWishlist = readStoredValue("shopWishlist", []);
+  const wishlist = Array.isArray(legacyWishlist) ? legacyWishlist : [];
+  writeStoredValue(getWishlistStorageKey(user), wishlist);
+  clearGuestWishlist();
+  return wishlist;
+}
+
+function clearGuestWishlist() {
+  if (typeof window === "undefined") return;
+  for (const storage of [window.localStorage, window.sessionStorage]) {
+    storage.removeItem("shopWishlist");
+  }
+}
+
 function writeStoredValue(key, value) {
   try {
     if (typeof window !== "undefined") {
@@ -168,7 +192,7 @@ function App() {
     const token = readStoredValue("shopToken", "");
     return token ? readStoredValue("shopUser", null) : null;
   });
-  const [wishlist, setWishlist] = useState(() => readWishlistForUser(currentUser));
+  const [wishlist, setWishlist] = useState(() => restoreWishlistForUser(currentUser));
   const [isListening, setIsListening] = useState(false);
   const [isCheckout, setIsCheckout] = useState(false);
   const [address, setAddress] = useState(() => getAddressForUser(currentUser));
@@ -214,7 +238,8 @@ function App() {
       if (error.status === 401) {
         clearAuthSession();
         setCurrentUser(null);
-        setWishlist(readWishlistForUser(null));
+        setWishlist([]);
+        clearGuestWishlist();
         setAddress(getAddressForUser(null));
         setIsEditingAddress(true);
       } else {
@@ -478,7 +503,7 @@ function App() {
   const finishSignIn = (result, shouldRemember = rememberMe) => {
     writeAuthSession(result.user, result.token, shouldRemember);
     setCurrentUser(result.user);
-    setWishlist(readWishlistForUser(result.user));
+    setWishlist(restoreWishlistForUser(result.user));
     setAccountView("profile");
     setAddress(getAddressForUser(result.user));
     setIsEditingAddress(!hasCompleteAddress(result.user.deliveryAddress));
@@ -699,11 +724,18 @@ function App() {
 
     setIsLoadingOrderHistory(true);
     try {
-      setOrderHistory(await getOrderHistory(token));
+      const orders = await getOrderHistory(token);
+      if (readStoredValue("shopToken", "") === token) {
+        setOrderHistory(orders);
+      }
     } catch (error) {
-      setOrderHistoryError(error.message);
+      if (readStoredValue("shopToken", "") === token) {
+        setOrderHistoryError(error.message);
+      }
     } finally {
-      setIsLoadingOrderHistory(false);
+      if (readStoredValue("shopToken", "") === token) {
+        setIsLoadingOrderHistory(false);
+      }
     }
   };
 
@@ -1312,9 +1344,11 @@ function App() {
                           <button className="secondary-action" onClick={() => {
                             clearAuthSession();
                             setCurrentUser(null);
-                            setWishlist(readWishlistForUser(null));
+                            setWishlist([]);
+                            clearGuestWishlist();
                             setAccountView("profile");
                             setOrderHistory([]);
+                            setOrderHistoryError("");
                             setAddress(getAddressForUser(null));
                             setIsEditingAddress(true);
                             setIsEditingProfile(false);
